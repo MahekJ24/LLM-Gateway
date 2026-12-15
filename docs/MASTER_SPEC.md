@@ -1,6 +1,6 @@
 # LLM Gateway: Master Document
 
-Owner: Mahek | Version 0.2 | Last updated: 15 December 2026 | Status: living document
+Owner: Mahek | Version 0.3 | Last updated: 15 December 2026 | Status: living document
 
 ## 1. About this document
 
@@ -173,6 +173,8 @@ The exact schema is the first deliverable of Phase 0 and is documented before im
 | Error | structured error with type, message, request ID and retryability |
 
 Rules: authenticate with gateway-issued keys, validate parameters, resolve the requested model, return structured and traceable errors, and expose provider-specific capabilities that cannot be normalized through explicit extension fields instead of silently dropping them.
+
+Accept aliases and provider-qualified IDs for manual selection and reserve `auto` for rule-based routing. Define JSON Schema mode in Phase 0 and enforce it from Phase 1. Return null for unavailable token counts and add explicitly labelled estimates where feasible in Phase 3. Use FastAPI with /docs, /redoc, /openapi.json, /health/live, /health/ready and /metrics. Restrict operational access appropriately.
 
 ### 8.3 Routing
 
@@ -445,3 +447,4 @@ Judge the project on engineering outcomes, not feature count: number of working 
 | --- | --- | --- |
 | 0.1 | 2026-12-15 | Initial master document consolidating the earlier specification, the project merge, the component breakdown and open decisions P1 to P6 |
 | 0.2 | 2026-12-15 | Consolidate approved scope, privacy tests, routing sequence and management acceptance criteria |
+| 0.3 | 2026-12-15 | Confirm model identifiers, JSON Schema enforcement, token availability and FastAPI routes |

@@ -4,9 +4,9 @@ POST /v1/chat/completions with a gateway bearer key. Target non-streaming text a
 
 | Field | Proposed interpretation |
 | --- | --- |
-| model | Registered alias or reserved auto selector |
+| model | Registered alias, provider/model ID or reserved auto selector |
 | messages | Nonempty ordered role and text pairs |
-| response_format.type | text or json_object. Validate JSON before reporting success |
+| response_format.type | text or json_schema. Validate structured output against the supplied schema before reporting success |
 | stream | Omitted or false |
 | routing | Optional gateway extension carrying task, privacy policy, allowed providers and allow_fallback |
 
@@ -16,4 +16,18 @@ Success should include id, object, created, actual model, choices and usage. Map
 
 Proposed errors include error.type, code, message, request_id and retryable. Use 400 for unsupported input, 401 for invalid gateway credentials, 403 for prohibited selection, 503 for exhausted eligible providers and 504 for an expired deadline. Distinguish no_permitted_fallback from temporary provider unavailability. Never echo raw provider errors.
 
-Review before finalizing OpenAPI: reserve auto, agree on JSON object versus schema enforcement, and choose how clients receive unknown token counts.
+## Approved direction
+
+Accept aliases and provider-qualified IDs for manual selection and reserve `auto` for rule-based routing. Define JSON Schema mode in Phase 0 and enforce it from Phase 1. Return null for unavailable token counts and add explicitly labelled estimates where feasible in Phase 3. Use FastAPI with /docs, /redoc, /openapi.json, /health/live, /health/ready and /metrics. Restrict operational access appropriately.
+
+## Proposed initial schema subset
+
+Example response_format field value
+
+```json
+{"type":"json_schema","json_schema":{"name":"classification","strict":true,"schema":{"type":"object","properties":{"category":{"type":"string","enum":["billing","support"]}},"required":["category"],"additionalProperties":false}}}
+```
+
+Start with closed objects, required fields, strings, numbers, integers, booleans and string enums. Document extensions as support grows. Reject malformed schemas, unsupported keywords and external references before dispatch. Never fetch remote schemas. Check model support on every selection and fallback. Never silently downgrade to plain JSON.
+
+Parse the assistant content and validate locally before returning success. For this example, accept {"category":"support"} and reject missing fields, extra fields and unknown categories. Test invalid JSON separately. On upstream mismatch propose 502 output_schema_mismatch with a request ID and no raw content. Preserve usage for failed attempts. Phase 4 evaluates datasets separately.

@@ -1,7 +1,7 @@
 # AI_CONTEXT.md: LLM Gateway
 
 Audience: the AI coding agent working in this repository.
-Owner: Mahek. Version 0.2, 2026-12-15. This is a living file: update it in the same commit as any change that makes it inaccurate.
+Owner: Mahek. Version 0.3, 2026-12-15. This is a living file: update it in the same commit as any change that makes it inaccurate.
 
 Read this file completely at the start of every session. Then read the files it points to before touching code.
 
@@ -191,6 +191,8 @@ Rules:
 - Errors are structured: type, message, request ID, retryability.
 - Provider-specific capabilities that cannot be normalized go in explicit extension fields, never silently dropped.
 - The exact schema is the first Phase 0 deliverable. Document it (OpenAPI plus a short prose contract) before implementing handlers.
+
+Accept aliases and provider-qualified IDs for manual selection and reserve `auto` for rule-based routing. Define JSON Schema mode in Phase 0 and enforce it from Phase 1. Return null for unavailable token counts and add explicitly labelled estimates where feasible in Phase 3. Use FastAPI with /docs, /redoc, /openapi.json, /health/live, /health/ready and /metrics. Restrict operational access appropriately.
 
 ### 10.2 Routing
 

@@ -5,7 +5,7 @@ Phase 0 is in planning. All implementation milestones are pending. Each row depe
 | Phase | Build in order | Evidence for review |
 | --- | --- | --- |
 | 0 | Contract, tooling, configuration, database review, migrations, Compose and CI | Reproduce startup, migration and tests from a clean checkout |
-| 1 | Mock, registry, hashed keys, privacy checks, manual routing, Ollama, Gemini, history | Verify both real adapters separately and trace one request across API and Postgres |
+| 1 | Mock, registry, hashed keys, privacy checks, manual routing, JSON Schema enforcement, Ollama, Gemini, history | Verify both real adapters separately and trace one request across API and Postgres |
 | 2 | Failure classification, deadlines, retries, rules, fallback and breakers | Reproduce recovery with a fake clock and prove blocked destinations receive no traffic |
 | 3 | Usage, estimated costs, explorer, Prometheus and Grafana | Reconcile attempts with totals and distinguish unknown cost from zero |
 | 4 | JSON/JSONL import and export, dataset storage, independent runner, scoring and reports | Compare two models on one dataset version and recover results from history |
