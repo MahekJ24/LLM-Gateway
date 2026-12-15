@@ -28,3 +28,15 @@ If inference succeeds but the final accounting write remains unconfirmed after b
 Verify that a lost commit acknowledgement never causes a second provider call or duplicate usage entry. Test client retry behaviour separately because SDKs may ignore the retryable field.
 
 This decision covers only the accounting failure policy. The wider database design still requires owner approval before implementation.
+
+## Approved data model
+
+Use one PostgreSQL database with three logical schemas: `config` for registry, pricing and policy data, `operational` for requests and attempts, and `evaluation` for datasets and results. Each request has zero or more attempts. A blocked transition is a routing event, never a provider call. In Phase 3 store the estimated cost and applicable pricing version per attempt. Preserve historical estimates when rates change.
+
+DB-02 preserves cross-schema transactions and foreign keys while keeping one deployment. The schemas share resources. DB-03 separates gateway outcomes from provider outcomes. Record one row per attempted dispatch, including retries. A pending row alone cannot prove a provider received the call.
+
+DB-04 uses versioned rates and historical usage. Proposed MVP implementation: maintain rates locally with effective dates, units and currency. Use decimal arithmetic. Mark totals incomplete when billable attempts lack pricing or usage. Verify that a price change leaves prior estimates unchanged and retries contribute once per attempt.
+
+Future option: a tool could retrieve validated current rates or request a current-price comparison. Keep this separate from historical accounting and send no request content. No live price lookup in the MVP.
+
+The session lifecycle, pool sizing and transaction plan remain under review.

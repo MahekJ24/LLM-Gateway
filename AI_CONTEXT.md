@@ -1,7 +1,7 @@
 # AI_CONTEXT.md: LLM Gateway
 
 Audience: the AI coding agent working in this repository.
-Owner: Mahek. Version 0.3, 2026-12-15. This is a living file: update it in the same commit as any change that makes it inaccurate.
+Owner: Mahek. Version 0.4, 2026-12-15. This is a living file: update it in the same commit as any change that makes it inaccurate.
 
 Read this file completely at the start of every session. Then read the files it points to before touching code.
 
@@ -119,6 +119,8 @@ Then **stop and wait for the owner's approval of the ADR.** This is the only mid
 After approval, implement exactly what the ADR says. If implementation proves the ADR wrong, write a superseding ADR instead of drifting from it, and wait for the owner's approval of that ADR before continuing database work.
 
 ## 8. Architecture
+
+Use one PostgreSQL database with three logical schemas: `config` for registry, pricing and policy data, `operational` for requests and attempts, and `evaluation` for datasets and results. Each request has zero or more attempts. A blocked transition is a routing event, never a provider call. In Phase 3 store the estimated cost and applicable pricing version per attempt. Preserve historical estimates when rates change.
 
 ### 8.1 Request path
 

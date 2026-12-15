@@ -1,6 +1,6 @@
 # LLM Gateway: Master Document
 
-Owner: Mahek | Version 0.3 | Last updated: 15 December 2026 | Status: living document
+Owner: Mahek | Version 0.4 | Last updated: 15 December 2026 | Status: living document
 
 ## 1. About this document
 
@@ -266,6 +266,8 @@ The gateway must be fully usable without a dashboard. Before Phase 6, Swagger/Op
 
 ## 9. Data model
 
+Use one PostgreSQL database with three logical schemas: `config` for registry, pricing and policy data, `operational` for requests and attempts, and `evaluation` for datasets and results. Each request has zero or more attempts. A blocked transition is a routing event, never a provider call. In Phase 3 store the estimated cost and applicable pricing version per attempt. Preserve historical estimates when rates change.
+
 Use foreign keys, indexes, constraints and timestamps. Separate high-volume operational data from configuration data logically. Never store raw provider credentials in plaintext.
 
 | Entity | Key fields |
@@ -448,3 +450,4 @@ Judge the project on engineering outcomes, not feature count: number of working 
 | 0.1 | 2026-12-15 | Initial master document consolidating the earlier specification, the project merge, the component breakdown and open decisions P1 to P6 |
 | 0.2 | 2026-12-15 | Consolidate approved scope, privacy tests, routing sequence and management acceptance criteria |
 | 0.3 | 2026-12-15 | Confirm model identifiers, JSON Schema enforcement, token availability and FastAPI routes |
+| 0.4 | 2026-12-15 | Record schema boundaries, attempt history and versioned cost estimates |
