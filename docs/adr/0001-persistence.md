@@ -21,4 +21,10 @@ In-process background writes lose records on crash. Holding a transaction across
 
 Test database loss before dispatch, after provider success and between attempts. Interrupt a worker and verify pending records survive restart. Check concurrent uniqueness and ensure unknown cost never becomes zero.
 
-**Owner decision:** Is withholding a successful model answer acceptable when the final accounting write cannot be confirmed? Approve or revise this proposal before database work.
+## Owner decision · Option B selected for now
+
+If inference succeeds but the final accounting write remains unconfirmed after bounded, idempotent database retries, withhold the answer. Return a structured accounting error with the request ID and retryable=false. Do not repeat inference or fall back. The provider may already have charged for this request. Clients must avoid automatic resubmission.
+
+Verify that a lost commit acknowledgement never causes a second provider call or duplicate usage entry. Test client retry behaviour separately because SDKs may ignore the retryable field.
+
+This decision covers only the accounting failure policy. The wider database design still requires owner approval before implementation.
