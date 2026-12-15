@@ -39,4 +39,10 @@ DB-04 uses versioned rates and historical usage. Proposed MVP implementation: ma
 
 Future option: a tool could retrieve validated current rates or request a current-price comparison. Keep this separate from historical accounting and send no request content. No live price lookup in the MVP.
 
-The session lifecycle, pool sizing and transaction plan remain under review.
+## Approved lifecycle decisions
+
+- DB-05. Group related statements in short transactions. Commit pending records before dispatch. Release the connection before inference and backoff. Use a new transaction to record the outcome. Roll back on failure.
+- DB-06. Start development with one API worker, pool_size=5, max_overflow=5, pool_timeout=5 seconds and pool_pre_ping enabled. Open connections on demand. Bound waits by the remaining request deadline. Budget pools across all processes and tune after measuring contention.
+- DB-07. Share one async engine and session factory per process. Use a fresh AsyncSession per unit of work, never shared across concurrent tasks. Close sessions on exit and dispose the engine at shutdown.
+
+Verify with a one-slot test pool that another request can query while inference is paused. Also test rollback, cancellation and checkout timeout. The remaining architecture still needs review before implementation.
