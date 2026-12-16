@@ -53,4 +53,4 @@ Verify with a one-slot test pool that another request can query while inference 
 - DB-09. The service groups related writes in one transaction and owns commit and rollback. Query helpers may flush. Never hold a transaction across inference.
 - DB-10. Project the required fields into typed snapshots while the session is open. Keep ORM state inside the persistence boundary and recheck permissions before dispatch.
 
-Run `uv run docs/learning/gateway_lab.py` from the repository root. The [isolated learning lab](../learning/gateway_lab.py) reproduces query drift, partial commits, pool starvation and detached relationship access using temporary SQLite. It does not verify PostgreSQL or implement the gateway database layer. Full ADR approval remains pending.
+Full ADR approval remains pending.
