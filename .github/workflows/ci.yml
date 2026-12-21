@@ -1,0 +1,39 @@
+name: Foundation
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s
+          --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgresql+asyncpg://postgres@127.0.0.1:5432/postgres
+      TEST_DATABASE_URL: postgresql+asyncpg://postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.9"
+      - run: uv sync --locked
+      - run: uv run ruff format --check && uv run ruff check
+      - run: uv run mypy src tests
+      - run: uv run alembic upgrade head
+      - run: uv run pytest -q
+      - name: Start a clean Compose deployment
+        run: |
+          export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          docker compose build api
+          docker compose up -d --no-build
+          curl --fail --retry 10 --retry-connrefused http://127.0.0.1:3000/health/ready
