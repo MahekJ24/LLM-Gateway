@@ -53,4 +53,11 @@ Verify with a one-slot test pool that another request can query while inference 
 - DB-09. The service groups related writes in one transaction and owns commit and rollback. Query helpers may flush. Never hold a transaction across inference.
 - DB-10. Project the required fields into typed snapshots while the session is open. Keep ORM state inside the persistence boundary and recheck permissions before dispatch.
 
+## Approved indexing and pagination principles
+
+- DB-11. Design composite indexes around frequent queries. Start with (application_id, created_at DESC, id DESC) for recent requests and a unique (request_id, attempt_number) constraint for attempt history. Confirm names during schema design. Avoid redundant indexes on primary or unique keys.
+- DB-12. Use keyset pagination for request history. Order by immutable creation time and unique ID descending. Resume strictly below the last pair. Enforce application authorization and filters on every page. Test equal timestamps and concurrent inserts.
+- DB-13. Add specialized indexes, including partial indexes for failures, when measured workloads justify their maintenance cost.
+- DB-14. Compare EXPLAIN (ANALYZE, BUFFERS) plans on representative PostgreSQL data. Check equivalent results, deep pages, insert and update overhead and index size before adopting optimizations.
+
 Full ADR approval remains pending.
