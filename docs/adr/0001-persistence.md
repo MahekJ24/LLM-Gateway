@@ -1,6 +1,6 @@
 # ADR 0001 · Durable request accounting
 
-**Proposed. Awaiting Mahek’s approval.** No database implementation yet.
+**Approved by Mahek for Phase 0.**
 
 ## Context
 
@@ -27,7 +27,7 @@ If inference succeeds but the final accounting write remains unconfirmed after b
 
 Verify that a lost commit acknowledgement never causes a second provider call or duplicate usage entry. Test client retry behaviour separately because SDKs may ignore the retryable field.
 
-This decision covers only the accounting failure policy. The wider database design still requires owner approval before implementation.
+This decision covers only the accounting failure policy.
 
 ## Approved data model
 
@@ -45,7 +45,7 @@ Future option: a tool could retrieve validated current rates or request a curren
 - DB-06. Start development with one API worker, pool_size=5, max_overflow=5, pool_timeout=5 seconds and pool_pre_ping enabled. Open connections on demand. Bound waits by the remaining request deadline. Budget pools across all processes and tune after measuring contention.
 - DB-07. Share one async engine and session factory per process. Use a fresh AsyncSession per unit of work, never shared across concurrent tasks. Close sessions on exit and dispose the engine at shutdown.
 
-Verify with a one-slot test pool that another request can query while inference is paused. Also test rollback, cancellation and checkout timeout. The remaining architecture still needs review before implementation.
+Verify with a one-slot test pool that another request can query while inference is paused. Also test rollback, cancellation and checkout timeout.
 
 ## Approved data access decisions
 
@@ -71,4 +71,4 @@ Verify with a one-slot test pool that another request can query while inference 
 
 ## Final review
 
-DB-01 through DB-20 are recorded. The remaining proposal combines migration and test isolation. Apply reviewed Alembic revisions once before serving traffic through the async connection bridge. Test empty and prior-version upgrades against isolated PostgreSQL databases per worker. Roll back ordinary tests and reset disposable databases for multi-commit or crash tests. Full ADR approval remains pending before database implementation.
+DB-01 through DB-20 are recorded. The remaining proposal combines migration and test isolation. Apply reviewed Alembic revisions once before serving traffic through the async connection bridge. Test empty and prior-version upgrades against isolated PostgreSQL databases per worker. Roll back ordinary tests and reset disposable databases for multi-commit or crash tests. Mahek approved this consolidated ADR before implementation.

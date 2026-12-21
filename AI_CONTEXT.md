@@ -289,4 +289,4 @@ Required final deliverables: working source, organized repository, schema and mi
 
 ## 16. Phase 0 handoff
 
-Read the [phase plan](docs/phases/phase-0.md). Discuss architectural trade-offs with Mahek and keep learning topics separate. The API draft and database ADR are proposals. No database code before explicit ADR approval. Use the [roadmap](docs/ROADMAP.md) to track evidence and sign-off.
+Read the [phase plan](docs/phases/phase-0.md). Discuss architectural trade-offs with Mahek and keep learning topics separate. ADR 0001 is approved. Start each module with failing tests. The primary agent implements while an independent subagent tests and audits interactions. Keep standalone exercises out of the repository. Use the [roadmap](docs/ROADMAP.md) to track evidence and sign-off.
