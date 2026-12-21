@@ -20,7 +20,7 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://postgres@127.0.0.1:5432/postgres
       TEST_DATABASE_URL: postgresql+asyncpg://postgres@127.0.0.1:5432/postgres
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v7
