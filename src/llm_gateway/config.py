@@ -1,0 +1,40 @@
+import os
+from typing import Self
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
+
+
+class Settings(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+    database_url: SecretStr
+    pool_size: int = Field(default=5, gt=0)
+    max_overflow: int = Field(default=5, ge=0)
+    pool_timeout: float = Field(default=5, gt=0, allow_inf_nan=False)
+
+    @field_validator("database_url")
+    @classmethod
+    def check_url(cls, value: SecretStr) -> SecretStr:
+        try:
+            url = make_url(value.get_secret_value())
+            if (
+                url.drivername == "postgresql+asyncpg"
+                and url.host
+                and url.database
+                and not url.query
+            ):
+                return value
+        except (ArgumentError, ValueError, TypeError):
+            pass
+        raise ValueError("Expected PostgreSQL asyncpg URL with host and database")
+
+    @classmethod
+    def from_env(cls) -> Self:
+        return cls.model_validate(
+            {
+                key: os.environ[key.upper()]
+                for key in cls.model_fields
+                if key.upper() in os.environ
+            }
+        )
