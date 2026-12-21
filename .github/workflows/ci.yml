@@ -36,4 +36,4 @@ jobs:
           export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
           docker compose build api
           docker compose up -d --no-build
-          curl --fail --retry 10 --retry-connrefused http://127.0.0.1:3000/health/ready
+          curl --fail --retry 15 --retry-delay 1 --retry-max-time 30 --retry-all-errors --max-time 6 http://127.0.0.1:3000/health/ready

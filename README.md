@@ -11,7 +11,7 @@ test -e .env || (umask 077 && printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -h
 docker compose build api
 docker compose up -d --no-build
 docker compose ps -a
-curl --fail --retry 8 --retry-connrefused http://localhost:3000/health/ready
+curl --fail --retry 15 --retry-delay 1 --retry-max-time 30 --retry-all-errors --max-time 6 http://localhost:3000/health/ready
 ```
 
 Open [the live checks](http://localhost:3000) and press **Run checks**. Verify two fresh request IDs. The migration process should exit with code 0. The database uses a persistent volume. Stop with `docker compose down` and keep .env for the next startup. Rebuild after changes.
