@@ -12,7 +12,7 @@ A provider can bill a request before the gateway receives its response. A Postgr
 - The service owns transactions. Use focused query functions for recurring operations. A generic repository would obscure transaction ownership and add little while Postgres is the only target.
 - Commit request metadata before dispatch and an attempt record before each call. Release connections during inference. Commit outcomes and known usage before another attempt. Finalize the last attempt and request together before returning success.
 - If initial persistence fails, do not dispatch. If final persistence fails, retry only the idempotent database update within a bounded budget. On unresolved failure return an explicit non-retryable accounting error with request ID. Never replay inference automatically. Reconcile stale pending attempts as indeterminate after their deadline. Lost usage may remain unknown. This trades response availability for auditable accounting and cannot guarantee recovery of uncommitted provider results.
-- Separate configuration, operational history and evaluation tables logically in one database. Link attempts by request ID and unique sequence. Index request IDs and application plus descending timestamp. Add other indexes only after measuring queries. Apply configurable retention in bounded batches with dependent rows handled transactionally. Keep deletion disabled until the retention period is agreed.
+- Separate configuration, operational history and evaluation tables logically in one database. Link attempts by request ID and unique sequence. Index request IDs and application plus descending timestamp. Add other indexes only after measuring queries. Apply configurable retention in bounded batches with dependent rows handled transactionally. Keep deletion disabled until aggregation and recovery checks pass and cleanup is explicitly enabled.
 - Run Alembic as a single deployment step using an async connection and run_sync. Avoid per-worker startup migration races. Test upgrades against disposable Postgres databases, isolated per worker. Use rollback for single-transaction tests and clean databases for multi-commit crash tests.
 
 ## Alternatives and checks
@@ -60,4 +60,15 @@ Verify with a one-slot test pool that another request can query while inference 
 - DB-13. Add specialized indexes, including partial indexes for failures, when measured workloads justify their maintenance cost.
 - DB-14. Compare EXPLAIN (ANALYZE, BUFFERS) plans on representative PostgreSQL data. Check equivalent results, deep pages, insert and update overhead and index size before adopting optimizations.
 
-Full ADR approval remains pending.
+## Approved retention decisions
+
+- DB-15. Keep recent request details and daily usage, cost and reliability summaries.
+- DB-16. Configure 30 days for requests, attempts and routing events, 365 days for daily summaries and 90 days for administrative audits. Retain referenced pricing versions. Preserve evaluation history until explicit deletion. Content capture stays off by default.
+- DB-17. Recompute complete periods idempotently. Count logical requests separately from provider attempts. Preserve unknown usage, currency, pricing versions, latency sums and counts. Verify totals before expiry. Never rebuild from partially deleted data.
+- DB-18. Run aggregation and cleanup as independent maintenance commands with dry-run support. Destructive cleanup defaults to off.
+- DB-19. Delete eligible records and dependencies in bounded transactions. Skip unresolved requests and unreconciled periods. Test interrupted runs and safe resumption.
+- DB-20. Defer partitioning and external archives until measurements justify them.
+
+## Final review
+
+DB-01 through DB-20 are recorded. The remaining proposal combines migration and test isolation. Apply reviewed Alembic revisions once before serving traffic through the async connection bridge. Test empty and prior-version upgrades against isolated PostgreSQL databases per worker. Roll back ordinary tests and reset disposable databases for multi-commit or crash tests. Full ADR approval remains pending before database implementation.
