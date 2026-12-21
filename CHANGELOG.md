@@ -1,5 +1,10 @@
 # Change history
 
+## Unreleased · Phase 0
+
+Added a locked runtime, typed chat contract, local diagnostic page, correlated errors, metrics, PostgreSQL migration, Compose startup and automated tests.
+
+
 ## Unreleased · Documentation 0.4
 
 Use one PostgreSQL database with three logical schemas: `config` for registry, pricing and policy data, `operational` for requests and attempts, and `evaluation` for datasets and results. Each request has zero or more attempts. A blocked transition is a routing event, never a provider call. In Phase 3 store the estimated cost and applicable pricing version per attempt. Preserve historical estimates when rates change.

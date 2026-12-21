@@ -1,4 +1,4 @@
-# Chat contract · proposal for review
+# Chat contract · Phase 0
 
 POST /v1/chat/completions with a gateway bearer key. Target non-streaming text and JSON in an OpenAI-compatible subset. No compatibility claims until tested.
 
@@ -20,7 +20,7 @@ Proposed errors include error.type, code, message, request_id and retryable. Use
 
 Accept aliases and provider-qualified IDs for manual selection and reserve `auto` for rule-based routing. Define JSON Schema mode in Phase 0 and enforce it from Phase 1. Return null for unavailable token counts and add explicitly labelled estimates where feasible in Phase 3. Use FastAPI with /docs, /redoc, /openapi.json, /health/live, /health/ready and /metrics. Restrict operational access appropriately.
 
-## Proposed initial schema subset
+## Initial schema subset
 
 Example response_format field value
 
@@ -31,3 +31,7 @@ Example response_format field value
 Start with closed objects, required fields, strings, numbers, integers, booleans and string enums. Document extensions as support grows. Reject malformed schemas, unsupported keywords and external references before dispatch. Never fetch remote schemas. Check model support on every selection and fallback. Never silently downgrade to plain JSON.
 
 Parse the assistant content and validate locally before returning success. For this example, accept {"category":"support"} and reject missing fields, extra fields and unknown categories. Test invalid JSON separately. On upstream mismatch propose 502 output_schema_mismatch with a request ID and no raw content. Preserve usage for failed attempts. Phase 4 evaluates datasets separately.
+
+## Checking compatibility
+
+The running service exposes the generated draft at /contract/openapi.json. The request schema accepts a flat closed object with required scalar fields. Nested objects, arrays, external references and streaming are unsupported. The example above is valid. Replacing the category definition with an external reference or omitting category from required must fail validation. Model output enforcement and OpenAI client interoperability testing begin in Phase 1.
