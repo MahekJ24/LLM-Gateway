@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import (
 
 from .config import Settings
 
-HEAD = "0003_routing"
+HEAD = "0004_rules"
 
 
 def create_engine(settings: Settings) -> AsyncEngine:

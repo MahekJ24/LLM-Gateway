@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from . import providers, registry
 from .config import Settings
 from .contracts import ChatRequest, ChatResponse, JsonOutput, StringProperty
+from .reliability import Circuit, delay
 from .routing import (
     Rejected,
     check,
@@ -108,12 +109,6 @@ async def begin(
                 "blocked": bool(error),
             },
         )
-        if not error and model:
-            await s.execute(
-                text("""INSERT INTO operational.request_attempts
-                (request_id,attempt_number,model_id) VALUES (:id,1,:model)"""),
-                {"id": rid, "model": model.id},
-            )
     if error:
         raise error
     assert model
@@ -157,51 +152,81 @@ async def complete(
     req: ChatRequest,
     key: str,
     rid: str,
+    circuits: dict[str, Circuit],
 ) -> ChatResponse:
     start = time.monotonic()
     try:
         routes, grant = await begin(factory, key, req, rid)
     except (SQLAlchemyError, OSError, TimeoutError):
         raise Rejected(503, "database_unavailable") from None
-    deadline = start + 90
-    for number, model in enumerate(routes, 1):
-        if number > 1:
-            try:
-                async with factory.begin() as session:
-                    current = await registry.authenticate(session, key)
-                    fresh = await registry.resolve(session, key, model.id)
-                    if (
-                        current != grant
-                        or fresh != model
-                        or check(req, grant, fresh)
-                        or time.monotonic() >= deadline
-                    ):
-                        await session.execute(
-                            text("""UPDATE operational.requests SET status=503,
-                        reason='no_permitted_fallback',finished_at=now(),
-                        blocked=array_append(blocked,:denial) WHERE id=:id"""),
-                            {"id": rid, "denial": model.id + "=revalidation_failed"},
-                        )
-                        denied = True
-                    else:
-                        await session.execute(
-                            text("""INSERT INTO operational.request_attempts
-                        (request_id,attempt_number,model_id) VALUES (:id,:number,:model)"""),
-                            {"id": rid, "number": number, "model": model.id},
-                        )
-                        denied = False
-                if denied:
-                    raise Rejected(503, "no_permitted_fallback")
-            except (SQLAlchemyError, OSError, TimeoutError):
-                raise Rejected(503, "database_unavailable") from None
+    deadline = start + settings.request_timeout
+    queue = [(m, 0) for m in routes]
+    number = 0
+    while queue:
+        model, retries = queue.pop(0)
+        circuit = circuits[model.provider]
+        generation = circuit.generation
+        acquired = False
+        try:
+            async with factory.begin() as session:
+                current = await registry.authenticate(session, key)
+                fresh = await registry.resolve(session, key, model.id)
+                denial = None
+                if current != grant or fresh != model or check(req, grant, fresh):
+                    denial = "revalidation_failed"
+                elif time.monotonic() >= deadline:
+                    denial = "deadline_exceeded"
+                elif not circuit.acquire(time.monotonic()):
+                    denial = "circuit_open"
+                if denial:
+                    skip = denial == "circuit_open" and bool(queue)
+                    failure = (
+                        denial
+                        if denial != "revalidation_failed" and not fallback_enabled(req)
+                        else "no_permitted_fallback"
+                    )
+                    status = 504 if failure == "deadline_exceeded" else 503
+                    await session.execute(
+                        text("""UPDATE operational.requests SET
+                    blocked=array_append(blocked,:denial),status=:status,reason=:reason,
+                    finished_at=CASE WHEN :done THEN now() END,latency_ms=:elapsed WHERE id=:id"""),
+                        {
+                            "id": rid,
+                            "denial": model.id + "=" + denial,
+                            "status": None if skip else status,
+                            "reason": failure,
+                            "done": not skip,
+                            "elapsed": (time.monotonic() - start) * 1000,
+                        },
+                    )
+                else:
+                    acquired = True
+                    generation = circuit.generation
+                    number += 1
+                    await session.execute(
+                        text("""INSERT INTO operational.request_attempts
+                    (request_id,attempt_number,model_id) VALUES (:id,:number,:model)"""),
+                        {"id": rid, "number": number, "model": model.id},
+                    )
+            if denial:
+                if skip:
+                    continue
+                raise Rejected(status, failure)
+        except (SQLAlchemyError, OSError, TimeoutError, asyncio.CancelledError) as exc:
+            if acquired and circuit.probing and generation == circuit.generation:
+                circuit.failure(time.monotonic())
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            raise Rejected(503, "database_unavailable") from None
         dispatch = time.monotonic()
         result = None
         error = None
+        guidance = 0.0
         try:
             remaining = deadline - dispatch
             if remaining <= 0:
                 raise TimeoutError
-            async with asyncio.timeout(remaining):
+            async with asyncio.timeout(min(remaining, settings.attempt_timeout)):
                 result = await providers.generate(
                     model.provider, model.native, req, client, settings
                 )
@@ -209,20 +234,45 @@ async def complete(
                 error = Rejected(502, "output_schema_mismatch")
         except providers.ProviderFailure as exc:
             error = Rejected(exc.status, exc.code)
+            guidance = exc.guidance
         except TimeoutError:
             error = Rejected(504, "provider_timeout")
+        except (asyncio.CancelledError, Exception):
+            if circuit.probing and generation == circuit.generation:
+                circuit.failure(time.monotonic())
+            raise
         now = time.monotonic()
         i = result.input_tokens if result else None
         o = result.output_tokens if result else None
-        retry = bool(
+        transient = bool(
             error
             and error.code
             in {"provider_timeout", "provider_unavailable", "provider_rate_limited"}
-            and fallback_enabled(req)
         )
-        continuing = retry and number < len(routes) and now < deadline
+        if generation == circuit.generation:
+            if transient:
+                circuit.failure(now, guidance)
+            elif not error or circuit.probing:
+                circuit.success()
+        pause = delay(retries, guidance)
+        again = (
+            transient
+            and retries < settings.max_retries
+            and now + pause < deadline
+            and circuit.failures < circuit.threshold
+        )
+        if again:
+            queue.insert(0, (model, retries + 1))
+        continuing = transient and bool(queue) and now < deadline
+        exhausted = transient and fallback_enabled(req) and not continuing
         reason = (
-            "fallback" if number > 1 else "ordered" if req.model == "auto" else "manual"
+            "retry"
+            if retries
+            else "fallback"
+            if model != routes[0]
+            else "ordered"
+            if req.model == "auto"
+            else "manual"
         )
         await finalize(
             factory,
@@ -230,7 +280,7 @@ async def complete(
                 "number": number,
                 "selected": model.id,
                 "continuing": continuing,
-                "exhausted": retry and not continuing,
+                "exhausted": exhausted,
                 "status": error.status if error else 200,
                 "reason": error.code if error else reason,
                 "id": rid,
@@ -241,8 +291,10 @@ async def complete(
             },
         )
         if continuing:
+            if again:
+                await asyncio.sleep(max(0, min(deadline - time.monotonic(), pause)))
             continue
-        if retry:
+        if exhausted:
             raise Rejected(503, "no_permitted_fallback")
         if error:
             raise error

@@ -18,6 +18,8 @@ async def main() -> None:
     new.add_argument("alias")
     new.add_argument("--context", type=int, default=8192)
     new.add_argument("--text-only", action="store_true")
+    new.add_argument("--task", action="append", default=[])
+    new.add_argument("--cost-micros", type=int)
     issue = subs.add_parser("issue")
     issue.add_argument("name")
     issue.add_argument("models", nargs="+")
@@ -28,6 +30,7 @@ async def main() -> None:
     )
     issue.add_argument("--provider", action="append")
     issue.add_argument("--automatic", action="store_true")
+    issue.add_argument("--max-cost-micros", type=int)
     issue.add_argument("--cross-provider", action="store_true")
     subs.add_parser("reconcile")
     for action in ("enable", "disable"):
@@ -54,6 +57,8 @@ async def main() -> None:
                 args.alias,
                 args.context,
                 not args.text_only,
+                tasks=tuple(args.task),
+                cost_micros=args.cost_micros,
             )
         elif args.command == "issue":
             print(
@@ -65,6 +70,7 @@ async def main() -> None:
                     args.provider,
                     automatic=args.automatic,
                     cross_provider=args.cross_provider,
+                    max_cost_micros=args.max_cost_micros,
                 )
             )
         else:

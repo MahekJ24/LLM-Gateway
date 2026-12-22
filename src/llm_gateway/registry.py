@@ -19,6 +19,7 @@ class Grant:
     providers: tuple[str, ...]
     automatic: bool = False
     cross_provider: bool = False
+    max_cost_micros: int | None = None
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,8 @@ class Model:
     native: str
     context_limit: int
     structured: bool
+    tasks: tuple[str, ...] = ()
+    cost_micros: int | None = None
 
 
 def digest(key: str) -> str:
@@ -37,7 +40,7 @@ def digest(key: str) -> str:
 async def authenticate(session: AsyncSession, key: str) -> Grant | None:
     row = (
         await session.execute(
-            text("""SELECT a.id,policy,providers,automatic,cross_provider FROM config.api_keys k
+            text("""SELECT a.id,policy,providers,automatic,cross_provider,max_cost_micros FROM config.api_keys k
         JOIN config.applications a ON a.id=k.application_id
         WHERE key_hash=:hash AND revoked_at IS NULL
         AND (expires_at IS NULL OR expires_at>now())"""),
@@ -46,7 +49,12 @@ async def authenticate(session: AsyncSession, key: str) -> Grant | None:
     ).first()
     return (
         Grant(
-            row.id, row.policy, tuple(row.providers), row.automatic, row.cross_provider
+            row.id,
+            row.policy,
+            tuple(row.providers),
+            row.automatic,
+            row.cross_provider,
+            row.max_cost_micros,
         )
         if row
         else None
@@ -56,7 +64,7 @@ async def authenticate(session: AsyncSession, key: str) -> Grant | None:
 async def resolve(session: AsyncSession, key: str, selector: str) -> Model | None:
     row = (
         await session.execute(
-            text("""SELECT m.id,m.provider,m.native,m.context_limit,m.structured
+            text("""SELECT m.id,m.provider,m.native,m.context_limit,m.structured,m.tasks,m.cost_micros
         FROM config.models m JOIN config.providers p ON p.id=m.provider
         JOIN config.api_key_permissions g ON g.model_id=m.id
         WHERE g.key_hash=:hash AND (m.alias=:model OR m.id=:model)
@@ -64,7 +72,19 @@ async def resolve(session: AsyncSession, key: str, selector: str) -> Model | Non
             {"hash": digest(key), "model": selector},
         )
     ).one_or_none()
-    return Model(*row) if row else None
+    return (
+        Model(
+            row.id,
+            row.provider,
+            row.native,
+            row.context_limit,
+            row.structured,
+            tuple(row.tasks),
+            row.cost_micros,
+        )
+        if row
+        else None
+    )
 
 
 async def register(
@@ -74,6 +94,9 @@ async def register(
     alias: str,
     context: int = 8192,
     structured: bool = True,
+    *,
+    tasks: tuple[str, ...] = (),
+    cost_micros: int | None = None,
 ) -> None:
     if (
         provider not in {"ollama", "gemini"}
@@ -91,7 +114,7 @@ async def register(
     async with factory.begin() as s:
         await s.execute(
             text("""INSERT INTO config.models
-          (id,provider,native,alias,context_limit,structured) VALUES (:id,:p,:n,:a,:c,:j)"""),
+          (id,provider,native,alias,context_limit,structured,tasks,cost_micros) VALUES (:id,:p,:n,:a,:c,:j,:tasks,:cost)"""),
             {
                 "id": f"{provider}/{model}",
                 "p": provider,
@@ -99,6 +122,8 @@ async def register(
                 "a": alias,
                 "c": context,
                 "j": structured,
+                "tasks": list(tasks),
+                "cost": cost_micros,
             },
         )
 
@@ -112,6 +137,7 @@ async def provision(
     *,
     automatic: bool = False,
     cross_provider: bool = False,
+    max_cost_micros: int | None = None,
 ) -> str:
     if (
         not models
@@ -130,7 +156,7 @@ async def provision(
     async with factory.begin() as s:
         await s.execute(
             text(
-                "INSERT INTO config.applications(id,name,policy,providers,automatic,cross_provider) VALUES (:id,:n,:p,:allowed,:auto,:cross)"
+                "INSERT INTO config.applications(id,name,policy,providers,automatic,cross_provider,max_cost_micros) VALUES (:id,:n,:p,:allowed,:auto,:cross,:cap)"
             ),
             {
                 "id": app,
@@ -139,6 +165,7 @@ async def provision(
                 "allowed": providers or [],
                 "auto": automatic,
                 "cross": cross_provider,
+                "cap": max_cost_micros,
             },
         )
         await s.execute(
@@ -228,11 +255,22 @@ async def reconcile(factory: Factory) -> int:
 
 async def ordered(session: AsyncSession, key: str) -> list[Model]:
     rows = await session.execute(
-        text("""SELECT m.id,m.provider,m.native,m.context_limit,m.structured
+        text("""SELECT m.id,m.provider,m.native,m.context_limit,m.structured,m.tasks,m.cost_micros
     FROM config.api_key_permissions g JOIN config.models m ON m.id=g.model_id
     JOIN config.providers p ON p.id=m.provider
     WHERE g.key_hash=:hash AND g.priority IS NOT NULL AND m.enabled AND p.enabled
     ORDER BY g.priority,m.id"""),
         {"hash": digest(key)},
     )
-    return [Model(*row) for row in rows]
+    return [
+        Model(
+            row.id,
+            row.provider,
+            row.native,
+            row.context_limit,
+            row.structured,
+            tuple(row.tasks),
+            row.cost_micros,
+        )
+        for row in rows
+    ]

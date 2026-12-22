@@ -25,6 +25,9 @@ class Settings(BaseModel):
             raise ValueError("Ollama requires an HTTP loopback address and port")
         return "http://127.0.0.1:" + match[1]
 
+    max_retries: int = Field(default=0, ge=0, le=3)
+    attempt_timeout: float = Field(default=90, gt=0, le=300, allow_inf_nan=False)
+    request_timeout: float = Field(default=90, gt=0, le=300, allow_inf_nan=False)
     pool_size: int = Field(default=5, gt=0)
     max_overflow: int = Field(default=5, ge=0)
     pool_timeout: float = Field(default=5, gt=0, allow_inf_nan=False)

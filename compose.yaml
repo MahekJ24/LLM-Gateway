@@ -29,6 +29,9 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://gateway:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db/gateway
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      MAX_RETRIES: ${MAX_RETRIES:-0}
+      REQUEST_TIMEOUT: ${REQUEST_TIMEOUT:-90}
+      ATTEMPT_TIMEOUT: ${ATTEMPT_TIMEOUT:-90}
     <<: *gateway
     depends_on:
       migrate:

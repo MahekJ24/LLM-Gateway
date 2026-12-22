@@ -1,6 +1,7 @@
 """Translate provider wire formats behind one completion interface."""
 
 import json
+import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -8,6 +9,7 @@ import httpx
 
 from .config import Settings
 from .contracts import ChatRequest, JsonOutput, StringProperty
+from .reliability import retry_after
 
 
 @dataclass(frozen=True)
@@ -19,10 +21,11 @@ class Completion:
 
 
 class ProviderFailure(Exception):
-    def __init__(self, code: str, status: int = 502):
+    def __init__(self, code: str, status: int = 502, guidance: float = 0):
         super().__init__(code)
         self.code = code
         self.status = status
+        self.guidance = guidance
 
 
 class Adapter(Protocol):
@@ -73,7 +76,9 @@ async def post(
             503: "provider_unavailable",
         }.get(response.status_code, "provider_error")
         raise ProviderFailure(
-            code, response.status_code if response.status_code in (429, 503) else 502
+            code,
+            response.status_code if response.status_code in (429, 503) else 502,
+            retry_after(response.headers.get("retry-after"), time.time()),
         )
     data = response.json()
     if not isinstance(data, dict):

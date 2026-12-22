@@ -55,6 +55,12 @@ def check(
         "ollama",
     }:
         return Rejected(403, "local_only")
+    if model.tasks and (not hints or hints.task not in model.tasks):
+        return Rejected(403, "task_mismatch")
+    if app.max_cost_micros is not None and (
+        model.cost_micros is None or not 0 <= model.cost_micros <= app.max_cost_micros
+    ):
+        return Rejected(403, "cost_limit")
     if isinstance(req.response_format, JsonOutput) and not model.structured:
         return Rejected(400, "unsupported_output")
     # Conservative byte budget until provider tokenization is available.

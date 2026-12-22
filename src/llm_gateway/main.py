@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import ssl
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -18,6 +19,7 @@ from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
     Counter,
+    Gauge,
     generate_latest,
 )
 from starlette.exceptions import HTTPException
@@ -26,6 +28,7 @@ from . import db
 from .config import Settings
 from .contracts import ChatRequest, ChatResponse, ErrorResponse
 from .gateway import complete, unique_object
+from .reliability import Circuit
 from .routing import Rejected
 
 log = logging.getLogger("uvicorn.error.gateway")
@@ -50,6 +53,12 @@ def failure(request: Request, status: int, code: str, message: str) -> JSONRespo
 def create_app(settings: Settings | None = None) -> FastAPI:
     config = settings or Settings.from_env()
     registry = CollectorRegistry()
+    blocked = Gauge(
+        "gateway_provider_blocked",
+        "Provider cooldown or active recovery probe",
+        ["provider"],
+        registry=registry,
+    )
     requests = Counter(
         "gateway_http_requests",
         "Completed HTTP requests",
@@ -60,6 +69,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = db.create_engine(config)
+        app.state.circuits = {
+            name: Circuit(provider=name) for name in ("mock", "ollama", "gemini")
+        }
         app.state.engine = engine
         app.state.sessions = db.session_factory(engine)
         try:
@@ -73,7 +85,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     )
                 )
             async with httpx.AsyncClient(
-                mounts=mounts, trust_env=False, timeout=90, follow_redirects=False
+                mounts=mounts,
+                trust_env=False,
+                timeout=config.attempt_timeout,
+                follow_redirects=False,
             ) as client:
                 app.state.client = client
                 yield
@@ -147,6 +162,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/metrics", response_class=Response)
     async def metrics() -> Response:
+        for name, circuit in getattr(app.state, "circuits", {}).items():
+            blocked.labels(name).set(
+                int(circuit.probing or time.monotonic() < circuit.until)
+            )
         return Response(generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
 
     @app.get("/contract/openapi.json")
@@ -191,6 +210,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 body,
                 auth.credentials,
                 request.state.request_id,
+                app.state.circuits,
             )
         except Rejected as exc:
             return failure(

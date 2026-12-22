@@ -164,3 +164,17 @@ async def test_hosted_proxy_never_receives_local_requests(
             ("127.0.0.1", False),
             ("generativelanguage.googleapis.com", opt_in),
         ]
+
+
+def test_task_tags_and_cost_cap_are_mandatory() -> None:
+    from llm_gateway.routing import plan
+
+    cheap = replace(A, tasks=("summary",), cost_micros=10)
+    expensive = replace(B, cost_micros=11)
+    capped = replace(FLEX, max_cost_micros=10)
+    choices = [expensive, C, cheap]
+    assert plan(req(task="summary"), capped, choices, cross_provider=True) == [cheap]
+    assert plan(req(task="image"), capped, choices, cross_provider=True) == []
+    assert plan(req(), capped, choices, cross_provider=True) == []
+    assert plan(req(A.id, task="image", allow_fallback=True), FLEX, [cheap, B]) == []
+    assert plan(req(), FLEX, [C]) == [C]
