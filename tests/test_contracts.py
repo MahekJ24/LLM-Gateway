@@ -149,13 +149,3 @@ def test_json_schema_flags_require_literal_booleans(
                 },
             }
         )
-
-
-def test_proposed_api_exposes_only_normalized_errors() -> None:
-    from llm_gateway.contracts import planned_contract
-
-    responses = planned_contract()["paths"]["/v1/chat/completions"]["post"]["responses"]
-    for code, detail in responses.items():
-        if code.startswith(("4", "5")):
-            ref = detail["content"]["application/json"]["schema"]["$ref"]
-            assert ref == "#/components/schemas/ErrorResponse", code

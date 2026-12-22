@@ -1,20 +1,10 @@
 """Validate the same migrated PostgreSQL contract used by readiness and CI."""
 
-import os
-
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
-
-
-@pytest.fixture
-def db_url() -> str:
-    url = os.getenv("TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("Set TEST_DATABASE_URL to an isolated migrated PostgreSQL database")
-    return url
 
 
 def test_one_migration_head() -> None:

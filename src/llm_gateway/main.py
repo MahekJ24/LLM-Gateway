@@ -4,11 +4,14 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from uuid import uuid4
 
-from fastapi import FastAPI, Request, Response
+import httpx
+from fastapi import FastAPI, Request, Response, Security
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
@@ -19,9 +22,11 @@ from starlette.exceptions import HTTPException
 
 from . import db
 from .config import Settings
-from .contracts import ErrorResponse, planned_contract
+from .contracts import ChatRequest, ChatResponse, ErrorResponse
+from .gateway import Rejected, complete, unique_object
 
 log = logging.getLogger("uvicorn.error.gateway")
+bearer = HTTPBearer(auto_error=False)
 
 
 def failure(request: Request, status: int, code: str, message: str) -> JSONResponse:
@@ -32,7 +37,7 @@ def failure(request: Request, status: int, code: str, message: str) -> JSONRespo
                 "code": code,
                 "message": message,
                 "request_id": request.state.request_id,
-                "retryable": status == 503,
+                "retryable": status == 503 and code != "provider_credentials",
             }
         },
         status_code=status,
@@ -55,13 +60,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.engine = engine
         app.state.sessions = db.session_factory(engine)
         try:
-            yield
+            async with httpx.AsyncClient(
+                trust_env=False, timeout=90, follow_redirects=False
+            ) as client:
+                app.state.client = client
+                yield
         finally:
             await engine.dispose()
 
     app = FastAPI(
         title="LLM Gateway",
-        description="Phase 0 · Service health and contract review",
+        description="Phase 1 · Manual chat completions",
         version="0.1.0",
         lifespan=lifespan,
     )
@@ -130,7 +139,54 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/contract/openapi.json")
     async def contract() -> dict[str, Any]:
-        return planned_contract()
+        return app.openapi()
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request: Request, exc: RequestValidationError) -> Response:
+        return failure(
+            request, 400, "invalid_request", "Invalid request or unsupported option"
+        )
+
+    @app.post(
+        "/v1/chat/completions",
+        response_model=ChatResponse,
+        responses={
+            n: {"model": ErrorResponse}
+            for n in (400, 401, 403, 429, 500, 502, 503, 504)
+        },
+    )
+    async def chat(
+        request: Request,
+        body: ChatRequest,
+        auth: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
+    ) -> ChatResponse | Response:
+        """Use an authorized model alias or provider/model. Automatic routing is reserved."""
+        if not auth or len(request.headers.getlist("authorization")) != 1:
+            return failure(
+                request, 401, "invalid_key", "One gateway bearer key is required"
+            )
+        # The default JSON decoder keeps the last duplicate. Reject ambiguity
+        # before using the parsed request, even with an otherwise valid key.
+        try:
+            json.loads(await request.body(), object_pairs_hook=unique_object)
+        except (ValueError, RecursionError):
+            return failure(request, 400, "invalid_request", "Ambiguous JSON payload")
+        try:
+            return await complete(
+                app.state.sessions,
+                app.state.client,
+                config,
+                body,
+                auth.credentials,
+                request.state.request_id,
+            )
+        except Rejected as exc:
+            return failure(
+                request, exc.status, exc.code, exc.code.replace("_", " ").capitalize()
+            )
 
     page = Path(__file__).with_name("index.html").read_text()
+    # Validation errors are redacted and normalized to 400 above.
+    responses = app.openapi()["paths"]["/v1/chat/completions"]["post"]["responses"]
+    responses.pop("422", None)
     return app

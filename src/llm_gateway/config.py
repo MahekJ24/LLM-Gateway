@@ -9,6 +9,21 @@ from sqlalchemy.exc import ArgumentError
 class Settings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
     database_url: SecretStr
+    gemini_api_key: SecretStr | None = None
+    ollama_url: str = "http://127.0.0.1:11434"
+
+    @field_validator("ollama_url")
+    @classmethod
+    def loopback(cls, value: str) -> str:
+        import re
+
+        match = re.fullmatch(
+            r"http://(?:127\.0\.0\.1|localhost):([1-9][0-9]{0,4})/?", value
+        )
+        if not match or int(match[1]) > 65535:
+            raise ValueError("Ollama requires an HTTP loopback address and port")
+        return "http://127.0.0.1:" + match[1]
+
     pool_size: int = Field(default=5, gt=0)
     max_overflow: int = Field(default=5, ge=0)
     pool_timeout: float = Field(default=5, gt=0, allow_inf_nan=False)

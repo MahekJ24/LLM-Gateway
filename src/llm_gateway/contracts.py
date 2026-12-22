@@ -1,6 +1,6 @@
-"""The planned wire contract. No inference route is registered on the live app."""
+"""Strict OpenAI subset and gateway extensions."""
 
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import (
     BaseModel,
@@ -10,7 +10,6 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from pydantic.json_schema import models_json_schema
 
 Name = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,127}$")]
 
@@ -45,6 +44,8 @@ class Routing(Wire):
 
     @model_validator(mode="after")
     def restrictions(self) -> Self:
+        if any(getattr(self, k) is None for k in self.model_fields_set):
+            raise ValueError("Omit unset routing fields")
         if self.privacy_policy == "provider_restricted" and not self.allowed_providers:
             raise ValueError("provider_restricted requires an allowlist")
         return self
@@ -114,6 +115,13 @@ class ChatRequest(Wire):
         default_factory=TextOutput, discriminator="type"
     )
 
+    @field_validator("routing", mode="before")
+    @classmethod
+    def explicit_policy(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Omit unset routing")
+        return value
+
     @field_validator("stream", mode="before")
     @classmethod
     def no_stream(cls, v: object) -> object:
@@ -165,58 +173,3 @@ class ErrorDetail(Wire):
 
 class ErrorResponse(Wire):
     error: ErrorDetail
-
-
-def planned_contract() -> dict[str, Any]:
-    """Generate a standalone OpenAPI document without mounting an inference handler."""
-    _, bundle = models_json_schema(
-        [
-            (ChatRequest, "validation"),
-            (ChatResponse, "validation"),
-            (ErrorResponse, "validation"),
-        ],
-        ref_template="#/components/schemas/{model}",
-    )
-
-    def body(name: str) -> dict[str, Any]:
-        return {
-            "content": {
-                "application/json": {"schema": {"$ref": "#/components/schemas/" + name}}
-            }
-        }
-
-    responses = {
-        str(n): {"description": desc, **body("ErrorResponse")}
-        for n, desc in [
-            (400, "Invalid parameters"),
-            (401, "Invalid key"),
-            (403, "Policy denied"),
-            (429, "Rate limited"),
-            (500, "Accounting failure"),
-            (502, "Provider output invalid"),
-            (503, "No eligible provider available"),
-            (504, "Deadline exceeded"),
-        ]
-    }
-    responses["200"] = {"description": "Normalized completion", **body("ChatResponse")}
-    return {
-        "openapi": "3.1.0",
-        "info": {
-            "title": "LLM Gateway · Planned chat contract",
-            "version": "1.0-draft",
-        },
-        "components": {
-            "schemas": bundle["$defs"],
-            "securitySchemes": {"gatewayKey": {"type": "http", "scheme": "bearer"}},
-        },
-        "paths": {
-            "/v1/chat/completions": {
-                "post": {
-                    "summary": "Planned for Phase 1. No live inference.",
-                    "security": [{"gatewayKey": []}],
-                    "requestBody": {"required": True, **body("ChatRequest")},
-                    "responses": responses,
-                }
-            }
-        },
-    }

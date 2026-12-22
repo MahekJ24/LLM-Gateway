@@ -1,0 +1,82 @@
+"""Host operator interface. Secrets go through stdin or a single issuance response."""
+
+import argparse
+import asyncio
+import json
+import sys
+
+from . import db, registry
+from .config import Settings
+
+
+async def main() -> None:
+    parser = argparse.ArgumentParser()
+    subs = parser.add_subparsers(dest="command", required=True)
+    new = subs.add_parser("register")
+    new.add_argument("provider", choices=["gemini", "ollama"])
+    new.add_argument("model")
+    new.add_argument("alias")
+    new.add_argument("--context", type=int, default=8192)
+    new.add_argument("--text-only", action="store_true")
+    issue = subs.add_parser("issue")
+    issue.add_argument("name")
+    issue.add_argument("models", nargs="+")
+    issue.add_argument(
+        "--policy",
+        choices=["flexible", "local_only", "provider_restricted"],
+        default="local_only",
+    )
+    issue.add_argument("--provider", action="append")
+    subs.add_parser("reconcile")
+    for action in ("enable", "disable"):
+        switch = subs.add_parser(action)
+        switch.add_argument("kind", choices=["model", "provider"])
+        switch.add_argument("identifier")
+    subs.add_parser("history")
+    subs.add_parser("revoke")
+    args = parser.parse_args()
+    engine = db.create_engine(Settings.from_env())
+    factory = db.session_factory(engine)
+    try:
+        if args.command in ("enable", "disable"):
+            await registry.set_enabled(
+                factory, args.kind, args.identifier, args.command == "enable"
+            )
+        elif args.command == "reconcile":
+            print(await registry.reconcile(factory))
+        elif args.command == "register":
+            await registry.register(
+                factory,
+                args.provider,
+                args.model,
+                args.alias,
+                args.context,
+                not args.text_only,
+            )
+        elif args.command == "issue":
+            print(
+                await registry.provision(
+                    factory, args.name, args.models, args.policy, args.provider
+                )
+            )
+        else:
+            key = sys.stdin.readline().strip()
+            if args.command == "history":
+                print(
+                    json.dumps(
+                        await registry.history(factory, key), default=str, indent=2
+                    )
+                )
+            else:
+                await registry.revoke(factory, key)
+    finally:
+        await engine.dispose()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except Exception as exc:  # noqa: BLE001 - redact command line failures
+        raise SystemExit(
+            f"Operation failed ({type(exc).__name__}). Check settings, registration and key state."
+        ) from None

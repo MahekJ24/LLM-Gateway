@@ -70,3 +70,23 @@ def test_invalid_pool_configuration(
     monkeypatch.setenv(key, value)
     with pytest.raises(ValidationError):
         Settings.from_env()
+
+
+@pytest.mark.parametrize(
+    "destination",
+    [
+        "https://example.invalid",
+        "http://127.0.0.1.example.invalid:11434",
+        "http://127.0.0.1@example.invalid",
+    ],
+)
+def test_reject_untrusted_ollama_destination(destination: str) -> None:
+    from llm_gateway.config import Settings
+
+    with pytest.raises(ValidationError):
+        Settings.model_validate(
+            {
+                "database_url": "postgresql+asyncpg://localhost/test",
+                "ollama_url": destination,
+            }
+        )

@@ -15,7 +15,7 @@ h2{font-size:18px;margin:0 0 4px}strong{display:block;margin:22px 0 12px;font-si
 pre{background:#142b25;color:#cdf5df;padding:18px;border-radius:9px;min-height:117px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.55 monospace}
 small{display:block;overflow-wrap:anywhere;font-size:12px}nav{margin:26px 0 14px;gap:25px}a{color:#135741;font-weight:600;text-underline-offset:4px;font-size:14px}footer{border-top:1px solid #d9dfdb;margin:30px 0;padding-top:15px}
 </style>
-<header><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#125340"/><path d="M7 18h7l7-8h8M14 18l7 8h8" fill="none" stroke="#b4efb9" stroke-width="3"/></svg><b>LLM Gateway</b><span>PHASE 0 / FOUNDATION</span></header>
+<header><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#125340"/><path d="M7 18h7l7-8h8M14 18l7 8h8" fill="none" stroke="#b4efb9" stroke-width="3"/></svg><b>LLM Gateway</b><span>PHASE 1 / CORE GATEWAY</span></header>
 <main><div class="line"><h1>Service checks</h1><button onclick="run()">Run checks ↻</button></div>
 <p>Each check sends a fresh request to this gateway. No model calls or API keys are needed.</p>
 <section aria-live="polite">
@@ -23,7 +23,7 @@ small{display:block;overflow-wrap:anywhere;font-size:12px}nav{margin:26px 0 14px
 <article><h2>PostgreSQL readiness</h2><code>/health/ready</code><strong>Checking</strong><pre></pre><small></small></article>
 </section>
 <nav><a href="/docs">Swagger UI ↗</a><a href="/redoc">ReDoc ↗</a><a href="/metrics">Prometheus metrics ↗</a><a href="/contract/openapi.json">Chat contract ↗</a></nav>
-<footer><label id="time"></label><p>Readiness verifies the database connection, migration revision and three schemas. Chat inference is scheduled for Phase 1.</p></footer></main>
+<footer><label id="time"></label><p>Readiness verifies the database connection, migration revision and three schemas. Manual chat is available in Swagger with a gateway key.</p></footer></main>
 <script>
 async function check(card){
  const field=s=>card.querySelector(s),status=field('strong')

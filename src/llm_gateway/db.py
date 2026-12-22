@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import (
 
 from .config import Settings
 
-HEAD = "0001_schemas"
+HEAD = "0002_gateway"
 
 
 def create_engine(settings: Settings) -> AsyncEngine:

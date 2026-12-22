@@ -1,0 +1,208 @@
+"""Local operator commands and narrow database reads used by the gateway."""
+
+import hashlib
+import re
+import secrets
+from dataclasses import dataclass
+from uuid import uuid4
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+Factory = async_sessionmaker[AsyncSession]
+
+
+@dataclass(frozen=True)
+class Grant:
+    app: str
+    policy: str
+    providers: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Model:
+    id: str
+    provider: str
+    native: str
+    context_limit: int
+    structured: bool
+
+
+def digest(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+async def authenticate(session: AsyncSession, key: str) -> Grant | None:
+    row = (
+        await session.execute(
+            text("""SELECT a.id,policy,providers FROM config.api_keys k
+        JOIN config.applications a ON a.id=k.application_id
+        WHERE key_hash=:hash AND revoked_at IS NULL
+        AND (expires_at IS NULL OR expires_at>now())"""),
+            {"hash": digest(key)},
+        )
+    ).first()
+    return Grant(row.id, row.policy, tuple(row.providers)) if row else None
+
+
+async def resolve(session: AsyncSession, key: str, selector: str) -> Model | None:
+    row = (
+        await session.execute(
+            text("""SELECT m.id,m.provider,m.native,m.context_limit,m.structured
+        FROM config.models m JOIN config.providers p ON p.id=m.provider
+        JOIN config.api_key_permissions g ON g.model_id=m.id
+        WHERE g.key_hash=:hash AND (m.alias=:model OR m.id=:model)
+        AND p.enabled AND m.enabled"""),
+            {"hash": digest(key), "model": selector},
+        )
+    ).one_or_none()
+    return Model(*row) if row else None
+
+
+async def register(
+    factory: Factory,
+    provider: str,
+    model: str,
+    alias: str,
+    context: int = 8192,
+    structured: bool = True,
+) -> None:
+    if (
+        provider not in {"ollama", "gemini"}
+        or alias == "auto"
+        or not all(
+            re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,127}", v)
+            for v in (model, alias)
+        )
+    ):
+        raise ValueError("Invalid registration")
+    if provider == "ollama" and (
+        "cloud" in model.lower().split(":") or "-cloud" in model.lower()
+    ):
+        raise ValueError("Cloud models are not local")
+    async with factory.begin() as s:
+        await s.execute(
+            text("""INSERT INTO config.models
+          (id,provider,native,alias,context_limit,structured) VALUES (:id,:p,:n,:a,:c,:j)"""),
+            {
+                "id": f"{provider}/{model}",
+                "p": provider,
+                "n": model,
+                "a": alias,
+                "c": context,
+                "j": structured,
+            },
+        )
+
+
+async def provision(
+    factory: Factory,
+    name: str,
+    models: list[str],
+    policy: str = "local_only",
+    providers: list[str] | None = None,
+) -> str:
+    if (
+        not models
+        or not name.strip()
+        or policy not in {"local_only", "flexible", "provider_restricted"}
+    ):
+        raise ValueError("Invalid application")
+    if policy == "provider_restricted" and not providers:
+        raise ValueError("Explicit allowlist required")
+    if providers is not None and (
+        not providers or set(providers) - {"ollama", "mock", "gemini"}
+    ):
+        raise ValueError("Invalid allowlist")
+    app = uuid4().hex
+    key = "gw_" + secrets.token_urlsafe(32)
+    async with factory.begin() as s:
+        await s.execute(
+            text(
+                "INSERT INTO config.applications(id,name,policy,providers) VALUES (:id,:n,:p,:allowed)"
+            ),
+            {"id": app, "n": name, "p": policy, "allowed": providers or []},
+        )
+        await s.execute(
+            text(
+                "INSERT INTO config.api_keys(key_hash,application_id) VALUES (:h,:id)"
+            ),
+            {"h": digest(key), "id": app},
+        )
+        for selector in models:
+            model_id = await s.scalar(
+                text(
+                    "SELECT id FROM config.models WHERE (id=:q OR alias=:q) AND enabled"
+                ),
+                {"q": selector},
+            )
+            if not model_id:
+                raise ValueError("Unknown model")
+            await s.execute(
+                text(
+                    "INSERT INTO config.api_key_permissions VALUES (:h,:m) ON CONFLICT DO NOTHING"
+                ),
+                {"h": digest(key), "m": model_id},
+            )
+    return key
+
+
+async def revoke(factory: Factory, key: str) -> None:
+    async with factory.begin() as s:
+        if not await s.scalar(
+            text(
+                "UPDATE config.api_keys SET revoked_at=now() WHERE key_hash=:h AND revoked_at IS NULL RETURNING true"
+            ),
+            {"h": digest(key)},
+        ):
+            raise ValueError("Inactive key")
+
+
+async def history(factory: Factory, key: str) -> list[dict[str, object]]:
+    async with factory.begin() as s:
+        grant = await authenticate(s, key)
+        if grant is None:
+            raise ValueError("Invalid key")
+        rows = await s.execute(
+            text("""SELECT id,created_at,model_id,policy,status,reason,input_tokens,output_tokens,latency_ms
+            FROM operational.requests WHERE application_id=:a ORDER BY created_at DESC,id DESC LIMIT 20"""),
+            {"a": grant.app},
+        )
+        return [dict(row) for row in rows.mappings()]
+
+
+async def set_enabled(
+    factory: Factory, kind: str, identifier: str, enabled: bool
+) -> None:
+    statements = {
+        "model": "UPDATE config.models SET enabled=:enabled WHERE id=:name OR alias=:name RETURNING true",
+        "provider": "UPDATE config.providers SET enabled=:enabled WHERE id=:name RETURNING true",
+    }
+    if kind not in statements:
+        raise ValueError("Invalid registry object")
+    async with factory.begin() as session:
+        if not await session.scalar(
+            text(statements[kind]), {"name": identifier, "enabled": enabled}
+        ):
+            raise ValueError("Unknown registry object")
+
+
+async def reconcile(factory: Factory) -> int:
+    """Close one bounded batch after the inference and accounting deadlines."""
+    async with factory.begin() as session:
+        count = await session.scalar(
+            text("""
+        WITH stale AS (
+            SELECT id FROM operational.requests
+            WHERE finished_at IS NULL AND created_at < now()-interval '10 minutes'
+            ORDER BY created_at,id LIMIT 500 FOR UPDATE SKIP LOCKED
+        ), attempts AS (
+            UPDATE operational.request_attempts SET reason='indeterminate',finished_at=now()
+            WHERE request_id IN (SELECT id FROM stale) AND finished_at IS NULL
+        ), closed AS (
+            UPDATE operational.requests SET reason='indeterminate',finished_at=now()
+            WHERE id IN (SELECT id FROM stale) RETURNING id
+        ) SELECT count(*) FROM closed
+        """)
+        )
+    return int(count or 0)

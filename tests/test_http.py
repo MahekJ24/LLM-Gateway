@@ -36,10 +36,9 @@ async def test_offline_liveness_and_traceable_errors(
     assert ready.status_code == 503
     missing = await client.post(
         "/v1/chat/completions",
-        json={"content": token},
-        headers={"Authorization": f"Bearer {token}"},
+        json={"model": "demo", "messages": [{"role": "user", "content": token}]},
     )
-    assert missing.status_code == 404
+    assert missing.status_code == 401
     for response in (ready, missing):
         error = ErrorResponse.model_validate(response.json()).error
         assert str(error.request_id) == response.headers["x-request-id"]
@@ -49,7 +48,7 @@ async def test_offline_liveness_and_traceable_errors(
     assert token not in caplog.text
 
 
-async def test_live_docs_distinguish_planned_routes(
+async def test_live_docs_expose_chat(
     offline: tuple[AsyncClient, str],
 ) -> None:
     client, _ = offline
@@ -57,10 +56,16 @@ async def test_live_docs_distinguish_planned_routes(
     assert (await client.get("/redoc")).status_code == 200
     paths = (await client.get("/openapi.json")).json()["paths"]
     assert {"/health/live", "/health/ready"} <= paths.keys()
-    assert "/v1/chat/completions" not in paths
+    assert "post" in paths["/v1/chat/completions"]
+    assert paths["/v1/chat/completions"]["post"].get("security")
     contract = (await client.get("/contract/openapi.json")).json()
     operation = contract["paths"]["/v1/chat/completions"]["post"]
+    assert operation["responses"] == paths["/v1/chat/completions"]["post"]["responses"]
     assert "200" in operation["responses"]
+    for code, detail in operation["responses"].items():
+        if code.startswith(("4", "5")):
+            ref = detail["content"]["application/json"]["schema"]["$ref"]
+            assert ref == "#/components/schemas/ErrorResponse", code
     assert operation.get("security") or contract.get("security")
     assert "application/json" in operation["requestBody"]["content"]
 
@@ -118,16 +123,18 @@ async def test_traceback_content_stays_out_of_responses_and_gateway_logs(
 ) -> None:
     import logging
 
+    from prometheus_client import CollectorRegistry
+
     from llm_gateway import main
 
     client, token = offline
     caplog.set_level(logging.INFO, logger=main.log.name)
 
-    def broken_contract() -> None:
+    def broken_metrics(registry: CollectorRegistry) -> None:
         raise RuntimeError(token)
 
-    monkeypatch.setattr(main, "planned_contract", broken_contract)
-    response = await client.get("/contract/openapi.json")
+    monkeypatch.setattr(main, "generate_latest", broken_metrics)
+    response = await client.get("/metrics")
     assert response.status_code == 500
     assert response.headers["x-request-id"] == response.json()["error"]["request_id"]
     assert token not in response.text + caplog.text

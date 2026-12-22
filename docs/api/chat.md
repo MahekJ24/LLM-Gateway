@@ -1,37 +1,21 @@
-# Chat contract · Phase 0
+# Chat completions · Phase 1
 
-POST /v1/chat/completions with a gateway bearer key. Target non-streaming text and JSON in an OpenAI-compatible subset. No compatibility claims until tested.
+POST /v1/chat/completions requires one Authorization header using Bearer and a gateway key. /openapi.json and /contract/openapi.json describe the same running API. /docs offers interactive requests. OpenAI Chat Completions compatibility is limited to the documented fields.
 
-| Field | Proposed interpretation |
-| --- | --- |
-| model | Registered alias, provider/model ID or reserved auto selector |
-| messages | Nonempty ordered role and text pairs |
-| response_format.type | text or json_schema. Validate structured output against the supplied schema before reporting success |
-| stream | Omitted or false |
-| routing | Optional gateway extension carrying task, privacy policy, allowed providers and allow_fallback |
+Select an authorized alias or provider/model. Include at least one nonempty text message with system, user or assistant role. Gemini requires leading system instructions. Optional fields include temperature from 0 to 2, positive max_tokens and stream=false. The routing object can narrow privacy_policy and allowed_providers. Explicit null restrictions, duplicate JSON keys, unknown fields and streaming fail validation. The auto selector is reserved for Phase 2. Task and fallback hints do not trigger a model change.
 
-Reject unsupported fields explicitly. A named model requires both application permission and explicit request opt-in for fallback. For auto, inherit authorized application defaults. Restrictions only narrow eligibility.
+## Structured outputs
 
-Success should include id, object, created, actual model, choices and usage. Map input/output counts to prompt_tokens and completion_tokens. Keep request ID, selected provider and latency_ms in a gateway extension. Missing usage stays unknown.
-
-Proposed errors include error.type, code, message, request_id and retryable. Use 400 for unsupported input, 401 for invalid gateway credentials, 403 for prohibited selection, 503 for exhausted eligible providers and 504 for an expired deadline. Distinguish no_permitted_fallback from temporary provider unavailability. Never echo raw provider errors.
-
-## Approved direction
-
-Accept aliases and provider-qualified IDs for manual selection and reserve `auto` for rule-based routing. Define JSON Schema mode in Phase 0 and enforce it from Phase 1. Return null for unavailable token counts and add explicitly labelled estimates where feasible in Phase 3. Use FastAPI with /docs, /redoc, /openapi.json, /health/live, /health/ready and /metrics. Restrict operational access appropriately.
-
-## Initial schema subset
-
-Example response_format field value
+Supply this response_format object for strict output validation.
 
 ```json
 {"type":"json_schema","json_schema":{"name":"classification","strict":true,"schema":{"type":"object","properties":{"category":{"type":"string","enum":["billing","support"]}},"required":["category"],"additionalProperties":false}}}
 ```
 
-Start with closed objects, required fields, strings, numbers, integers, booleans and string enums. Document extensions as support grows. Reject malformed schemas, unsupported keywords and external references before dispatch. Never fetch remote schemas. Check model support on every selection and fallback. Never silently downgrade to plain JSON.
+The schema supports a flat closed object, all fields required, scalar types and string enums. No remote references or nested schemas. A mismatch produces 502 output_schema_mismatch. The deterministic mock echoes the last message for text and generates schema-shaped values for structured requests. It does not evaluate meaning.
 
-Parse the assistant content and validate locally before returning success. For this example, accept {"category":"support"} and reject missing fields, extra fields and unknown categories. Test invalid JSON separately. On upstream mismatch propose 502 output_schema_mismatch with a request ID and no raw content. Preserve usage for failed attempts. Phase 4 evaluates datasets separately.
+## Responses
 
-## Checking compatibility
+Successful replies contain choices, actual qualified model, nullable usage, and gateway metadata with provider, latency_ms and request_id. X-Request-ID matches the metadata or error ID. Missing token counts remain null.
 
-The running service exposes the generated draft at /contract/openapi.json. The request schema accepts a flat closed object with required scalar fields. Nested objects, arrays, external references and streaming are unsupported. The example above is valid. Replacing the category definition with an external reference or omitting category from required must fail validation. Model output enforcement and OpenAI client interoperability testing begin in Phase 1.
+Errors use error.type, code, message, request_id, retryable. Expect 400 for malformed or unsupported input, 401 for invalid keys, 403 for denied selection, 429 for upstream throttling, 502 for protocol failures, 503 for unavailable dependencies and 504 for deadlines. On 500 accounting_unconfirmed the provider may already have charged. Disable client automatic retries and inspect request history before resubmitting.
