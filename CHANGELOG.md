@@ -1,5 +1,9 @@
 # Change history
 
+## Unreleased · Phase 1
+
+Added authenticated manual chat with mock, Ollama and Gemini adapters, key grants and revocation, restricted routing, structured output checks, CLI administration and durable history. Checkout now targets Node 24. Live Gemini verification remains pending.
+
 ## Unreleased · Phase 0
 
 Added a locked runtime, typed chat contract, local diagnostic page, correlated errors, metrics, PostgreSQL migration, Compose startup and automated tests.

@@ -94,7 +94,7 @@ Be direct and factual. Lead with the outcome. Report failures as plainly as succ
 | API docs | OpenAPI / Swagger generated from the app |
 | Frontend | Lightweight web UI, built late (Phase 6) |
 
-Formatter, linter, type checker, and the exact Python version are not yet decided. Propose them in Phase 0 with reasoning in an ADR and wait for approval at the end of Phase 0. Use type hints throughout.
+Python 3.13, Ruff and strict mypy are configured. Run the complete suite with a disposable PostgreSQL instance. Live verification is separate.
 
 All commands run through uv (for example `uv run pytest`). Do not use bare `pip install` or hand-managed virtual environments.
 
@@ -182,7 +182,7 @@ Rules:
 | 6 | Platform management: app and key management, permissions, rate limits, quotas, budgets, routing policy management, dashboard | Usable by multiple independent applications |
 | 7 | Future: streaming, performance-aware routing, multi-tenancy, prompt management, A/B testing, LLM-as-a-judge, tracing, more providers | Not in scope until the owner starts it |
 
-**Current phase: 0.**
+**Current phase: 1.**
 
 ## 10. Key specifications (summary; the master spec is authoritative)
 
@@ -287,6 +287,6 @@ Kubernetes, distributed workers, Redis, Celery, Terraform, multi-region architec
 
 Required final deliverables: working source, organized repository, schema and migrations, provider and API documentation, Docker Compose configuration, Prometheus configuration, Grafana dashboards, automated tests, GitHub Actions workflow, evaluation datasets and reports, architecture documentation, setup guide, `.env.example`, and a troubleshooting guide.
 
-## 16. Phase 0 handoff
+## 16. Phase 1 handoff
 
-Read the [phase plan](docs/phases/phase-0.md). Discuss architectural trade-offs with Mahek and keep learning topics separate. ADR 0001 is approved. Start each module with failing tests. The primary agent implements while an independent subagent tests and audits interactions. Keep standalone exercises out of the repository. Use the [roadmap](docs/ROADMAP.md) to track evidence and sign-off.
+Read the [phase plan](docs/phases/phase-1.md). Discuss architectural trade-offs with Mahek and keep learning topics separate. ADR 0001 is approved. Start each module with failing tests. The primary agent implements while an independent subagent tests and audits interactions. Keep standalone exercises out of the repository. Use the [roadmap](docs/ROADMAP.md) to track evidence and sign-off.

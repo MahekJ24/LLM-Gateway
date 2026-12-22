@@ -1,6 +1,6 @@
 # LLM Gateway
 
-Self-hosted infrastructure for routing, operating and evaluating language models. Phase 0 provides a working FastAPI service and PostgreSQL foundation. Inference starts in Phase 1. No model or API key is required for these checks.
+Self-hosted LLM infrastructure. Phase 1 supports authenticated manual chat, model aliases, policy enforcement and request history. Start with the built-in deterministic mock. See [provider setup](docs/providers.md) for local Ollama and hosted Gemini.
 
 ## Start locally
 
@@ -21,10 +21,26 @@ Open [the live checks](http://localhost:3000) and press **Run checks**. Verify t
 | /health/live | API process is responding |
 | /health/ready | 200 when PostgreSQL has the expected revision and schemas, otherwise 503 |
 | /docs, /redoc, /openapi.json | Running routes. Swagger and ReDoc require browser access to their CDN assets |
-| /contract/openapi.json | Proposed Chat Completions wire contract, separate from live routes |
+| /contract/openapi.json | Live OpenAPI document including chat |
 | /metrics | Process-local Prometheus HTTP counters by status |
 
-Keep the default loopback binding. Diagnostic endpoints are unauthenticated for local development. Do not expose this deployment publicly. The chat endpoint returns a structured 404 until Phase 1.
+Keep the default loopback binding. Diagnostic endpoints are unauthenticated for local development. Do not expose this deployment publicly. Chat requires a gateway bearer key.
+
+## Send a local request
+
+Use a unique application name for each issuance. Capture the key privately, keep shell tracing disabled and supply the header through stdin so the secret stays out of process arguments.
+
+```sh
+KEY=$(docker compose exec -T api python -m llm_gateway.cli issue "demo-$(openssl rand -hex 6)" demo)
+printf 'Authorization: Bearer %s\n' "$KEY" | curl -fsS -H @- \
+  -H 'Content-Type: application/json' http://localhost:3000/v1/chat/completions \
+  -d '{"model":"demo","messages":[{"role":"user","content":"Gateway check"}]}'
+printf '%s\n' "$KEY" | docker compose exec -T api python -m llm_gateway.cli history
+printf '%s\n' "$KEY" | docker compose exec -T api python -m llm_gateway.cli revoke
+unset KEY
+```
+
+The mock echoes the final text message. History shows up to 20 recent metadata records for the authenticated application. Revocation immediately blocks subsequent requests. Consult the [API contract](docs/api/chat.md) for structured output.
 
 ## Development
 
@@ -45,4 +61,4 @@ Database integration tests skip if TEST_DATABASE_URL is unset. CI uses a separat
 
 ## Further reading
 
-[Phase report](docs/phases/phase-0-report.md) · [Troubleshooting](docs/troubleshooting.md) · [API](docs/api/chat.md) · [Architecture](docs/architecture/overview.md) · [Persistence](docs/adr/0001-persistence.md) · [Tooling](docs/adr/0002-foundation.md) · [Roadmap](docs/ROADMAP.md) · [Specification](docs/MASTER_SPEC.md) · [Learning topics](docs/LEARNING.md)
+[Phase report](docs/phases/phase-1-report.md) · [Troubleshooting](docs/troubleshooting.md) · [API](docs/api/chat.md) · [Architecture](docs/architecture/overview.md) · [Persistence](docs/adr/0001-persistence.md) · [Tooling](docs/adr/0002-foundation.md) · [Roadmap](docs/ROADMAP.md) · [Specification](docs/MASTER_SPEC.md) · [Learning topics](docs/LEARNING.md)
