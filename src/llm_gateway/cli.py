@@ -27,6 +27,8 @@ async def main() -> None:
         default="local_only",
     )
     issue.add_argument("--provider", action="append")
+    issue.add_argument("--automatic", action="store_true")
+    issue.add_argument("--cross-provider", action="store_true")
     subs.add_parser("reconcile")
     for action in ("enable", "disable"):
         switch = subs.add_parser(action)
@@ -56,7 +58,13 @@ async def main() -> None:
         elif args.command == "issue":
             print(
                 await registry.provision(
-                    factory, args.name, args.models, args.policy, args.provider
+                    factory,
+                    args.name,
+                    args.models,
+                    args.policy,
+                    args.provider,
+                    automatic=args.automatic,
+                    cross_provider=args.cross_provider,
                 )
             )
         else:

@@ -1,4 +1,4 @@
-"""Service-owned transaction boundaries for a single manual inference."""
+"""Service-owned transaction boundaries for a policy-controlled inference."""
 
 import asyncio
 import json
@@ -13,62 +13,13 @@ from sqlalchemy.exc import SQLAlchemyError
 from . import providers, registry
 from .config import Settings
 from .contracts import ChatRequest, ChatResponse, JsonOutput, StringProperty
-
-
-class Rejected(Exception):
-    def __init__(self, status: int, code: str):
-        self.status = status
-        self.code = code
-        super().__init__(code)
-
-
-def effective_policy(req: ChatRequest, app: registry.Grant) -> str:
-    hints = req.routing
-    policies = (app.policy, hints.privacy_policy if hints else None)
-    if "local_only" in policies:
-        return "local_only"
-    if (
-        "provider_restricted" in policies
-        or app.providers
-        or (hints and hints.allowed_providers)
-    ):
-        return "provider_restricted"
-    return "flexible"
-
-
-def check(
-    req: ChatRequest, app: registry.Grant, model: registry.Model | None
-) -> Rejected | None:
-    if req.model == "auto":
-        return Rejected(400, "automatic_routing_unavailable")
-    if model is None:
-        return Rejected(403, "model_not_permitted")
-    hints = req.routing
-    provider = model.provider
-    if app.policy not in {"flexible", "provider_restricted", "local_only"} or (
-        app.policy == "provider_restricted" and not app.providers
-    ):
-        return Rejected(403, "policy_invalid")
-    if app.providers and provider not in app.providers:
-        return Rejected(403, "provider_restricted")
-    if hints and hints.allowed_providers and provider not in hints.allowed_providers:
-        return Rejected(403, "provider_restricted")
-    if effective_policy(req, app) == "local_only" and provider not in {
-        "mock",
-        "ollama",
-    }:
-        return Rejected(403, "local_only")
-    if isinstance(req.response_format, JsonOutput) and not model.structured:
-        return Rejected(400, "unsupported_output")
-    # Conservative byte budget until provider tokenization is available.
-    budget = sum(len(m.content.encode()) + 8 for m in req.messages) + (
-        req.max_tokens or 1
-    )
-    if isinstance(req.response_format, JsonOutput):
-        budget += len(req.response_format.model_dump_json(by_alias=True).encode())
-    if budget > model.context_limit:
-        return Rejected(400, "context_limit")
-    return None
+from .routing import (
+    Rejected,
+    check,
+    effective_policy,
+    fallback_enabled,
+    plan,
+)
 
 
 def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -109,25 +60,50 @@ def valid_output(req: ChatRequest, content: str) -> bool:
 
 async def begin(
     factory: registry.Factory, key: str, req: ChatRequest, rid: str
-) -> registry.Model:
+) -> tuple[list[registry.Model], registry.Grant]:
     async with factory.begin() as s:
         grant = await registry.authenticate(s, key)
         if not grant:
             raise Rejected(401, "invalid_key")
-        model = await registry.resolve(s, key, req.model)
+        auto = req.model == "auto"
+        primary = None if auto else await registry.resolve(s, key, req.model)
+        models = await registry.ordered(s, key) if auto or fallback_enabled(req) else []
+        if not auto:
+            models = (
+                ([primary] + [m for m in models if m != primary]) if primary else []
+            )
+        routes = plan(req, grant, models, cross_provider=grant.cross_provider)
+        model = routes[0] if routes else primary
         error = check(req, grant, model)
+        if auto and not grant.automatic:
+            error = Rejected(400, "automatic_routing_unavailable")
+            model = None
+        elif auto and not routes:
+            error = Rejected(403, "no_eligible_model")
+        blocked = []
+        if fallback_enabled(req):
+            for candidate in models:
+                if candidate not in routes:
+                    denial = check(req, grant, candidate)
+                    blocked.append(
+                        candidate.id
+                        + "="
+                        + (denial.code if denial else "transition_denied")
+                    )
         await s.execute(
             text("""INSERT INTO operational.requests
-            (id, application_id, requested_model, model_id, policy, reason,status,finished_at)
+            (id, application_id, requested_model, model_id, policy, reason,status,finished_at,strategy,blocked)
             VALUES (:id,:app,:requested,:model,:policy,:reason,:status,
-             CASE WHEN :blocked THEN now() END)"""),
+             CASE WHEN :blocked THEN now() END,:strategy,:denials)"""),
             {
                 "id": rid,
                 "app": grant.app,
+                "strategy": "ordered" if auto else "manual",
+                "denials": blocked,
                 "requested": req.model if model else "unresolved",
                 "model": model.id if model else None,
                 "policy": effective_policy(req, grant),
-                "reason": error.code if error else "manual",
+                "reason": error.code if error else ("ordered" if auto else "manual"),
                 "status": error.status if error else None,
                 "blocked": bool(error),
             },
@@ -141,7 +117,7 @@ async def begin(
     if error:
         raise error
     assert model
-    return model
+    return routes, grant
 
 
 async def finalize(factory: registry.Factory, values: dict[str, Any]) -> None:
@@ -154,13 +130,19 @@ async def finalize(factory: registry.Factory, values: dict[str, Any]) -> None:
                 for table, predicate, latency in [
                     (
                         "request_attempts",
-                        "request_id=:id AND attempt_number=1",
+                        "request_id=:id AND attempt_number=:number",
                         values["provider_ms"],
                     ),
                     ("requests", "id=:id", values["total_ms"]),
                 ]:
-                    query = f"UPDATE operational.{table} {assignments} WHERE {predicate} RETURNING true"
-                    if not await s.scalar(text(query), {**values, "latency": latency}):
+                    if table == "requests" and values["continuing"]:
+                        continue
+                    extra = ",model_id=:selected" if table == "requests" else ""
+                    params = {**values, "latency": latency}
+                    if table == "requests" and values["exhausted"]:
+                        params.update(status=503, reason="no_permitted_fallback")
+                    query = f"UPDATE operational.{table} {assignments}{extra} WHERE {predicate} RETURNING true"
+                    if not await s.scalar(text(query), params):
                         raise Rejected(500, "accounting_unconfirmed")
             return
         except (SQLAlchemyError, OSError, TimeoutError):
@@ -178,40 +160,93 @@ async def complete(
 ) -> ChatResponse:
     start = time.monotonic()
     try:
-        model = await begin(factory, key, req, rid)
+        routes, grant = await begin(factory, key, req, rid)
     except (SQLAlchemyError, OSError, TimeoutError):
         raise Rejected(503, "database_unavailable") from None
-    dispatch = time.monotonic()
-    result = None
-    error = None
-    try:
-        async with asyncio.timeout(90):
-            result = await providers.generate(
-                model.provider, model.native, req, client, settings
-            )
-        if not valid_output(req, result.content):
-            error = Rejected(502, "output_schema_mismatch")
-    except providers.ProviderFailure as exc:
-        error = Rejected(exc.status, exc.code)
-    except TimeoutError:
-        error = Rejected(504, "provider_timeout")
-    now = time.monotonic()
-    i = result.input_tokens if result else None
-    o = result.output_tokens if result else None
-    await finalize(
-        factory,
-        {
-            "status": error.status if error else 200,
-            "reason": error.code if error else "manual",
-            "id": rid,
-            "i": i,
-            "o": o,
-            "provider_ms": (now - dispatch) * 1000,
-            "total_ms": (now - start) * 1000,
-        },
-    )
-    if error:
-        raise error
+    deadline = start + 90
+    for number, model in enumerate(routes, 1):
+        if number > 1:
+            try:
+                async with factory.begin() as session:
+                    current = await registry.authenticate(session, key)
+                    fresh = await registry.resolve(session, key, model.id)
+                    if (
+                        current != grant
+                        or fresh != model
+                        or check(req, grant, fresh)
+                        or time.monotonic() >= deadline
+                    ):
+                        await session.execute(
+                            text("""UPDATE operational.requests SET status=503,
+                        reason='no_permitted_fallback',finished_at=now(),
+                        blocked=array_append(blocked,:denial) WHERE id=:id"""),
+                            {"id": rid, "denial": model.id + "=revalidation_failed"},
+                        )
+                        denied = True
+                    else:
+                        await session.execute(
+                            text("""INSERT INTO operational.request_attempts
+                        (request_id,attempt_number,model_id) VALUES (:id,:number,:model)"""),
+                            {"id": rid, "number": number, "model": model.id},
+                        )
+                        denied = False
+                if denied:
+                    raise Rejected(503, "no_permitted_fallback")
+            except (SQLAlchemyError, OSError, TimeoutError):
+                raise Rejected(503, "database_unavailable") from None
+        dispatch = time.monotonic()
+        result = None
+        error = None
+        try:
+            remaining = deadline - dispatch
+            if remaining <= 0:
+                raise TimeoutError
+            async with asyncio.timeout(remaining):
+                result = await providers.generate(
+                    model.provider, model.native, req, client, settings
+                )
+            if not valid_output(req, result.content):
+                error = Rejected(502, "output_schema_mismatch")
+        except providers.ProviderFailure as exc:
+            error = Rejected(exc.status, exc.code)
+        except TimeoutError:
+            error = Rejected(504, "provider_timeout")
+        now = time.monotonic()
+        i = result.input_tokens if result else None
+        o = result.output_tokens if result else None
+        retry = bool(
+            error
+            and error.code
+            in {"provider_timeout", "provider_unavailable", "provider_rate_limited"}
+            and fallback_enabled(req)
+        )
+        continuing = retry and number < len(routes) and now < deadline
+        reason = (
+            "fallback" if number > 1 else "ordered" if req.model == "auto" else "manual"
+        )
+        await finalize(
+            factory,
+            {
+                "number": number,
+                "selected": model.id,
+                "continuing": continuing,
+                "exhausted": retry and not continuing,
+                "status": error.status if error else 200,
+                "reason": error.code if error else reason,
+                "id": rid,
+                "i": i,
+                "o": o,
+                "provider_ms": (now - dispatch) * 1000,
+                "total_ms": (now - start) * 1000,
+            },
+        )
+        if continuing:
+            continue
+        if retry:
+            raise Rejected(503, "no_permitted_fallback")
+        if error:
+            raise error
+        break
     assert result
     return ChatResponse.model_validate(
         {

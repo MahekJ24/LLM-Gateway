@@ -1,6 +1,8 @@
 import asyncio
 import json
 import logging
+import os
+import ssl
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,7 +25,8 @@ from starlette.exceptions import HTTPException
 from . import db
 from .config import Settings
 from .contracts import ChatRequest, ChatResponse, ErrorResponse
-from .gateway import Rejected, complete, unique_object
+from .gateway import complete, unique_object
+from .routing import Rejected
 
 log = logging.getLogger("uvicorn.error.gateway")
 bearer = HTTPBearer(auto_error=False)
@@ -60,8 +63,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.engine = engine
         app.state.sessions = db.session_factory(engine)
         try:
+            mounts = {}
+            if config.gemini_use_env_proxy:
+                mounts["https://generativelanguage.googleapis.com"] = (
+                    httpx.AsyncHTTPTransport(
+                        proxy=os.environ["HTTPS_PROXY"],
+                        verify=ssl.create_default_context(),
+                        trust_env=False,
+                    )
+                )
             async with httpx.AsyncClient(
-                trust_env=False, timeout=90, follow_redirects=False
+                mounts=mounts, trust_env=False, timeout=90, follow_redirects=False
             ) as client:
                 app.state.client = client
                 yield
@@ -70,7 +82,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="LLM Gateway",
-        description="Phase 1 · Manual chat completions",
+        description="Phase 2 · Policy-based chat routing",
         version="0.1.0",
         lifespan=lifespan,
     )

@@ -10,6 +10,7 @@ class Settings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
     database_url: SecretStr
     gemini_api_key: SecretStr | None = None
+    gemini_use_env_proxy: bool = False
     ollama_url: str = "http://127.0.0.1:11434"
 
     @field_validator("ollama_url")

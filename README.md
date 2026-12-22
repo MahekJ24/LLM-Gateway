@@ -1,6 +1,6 @@
 # LLM Gateway
 
-Self-hosted LLM infrastructure. Phase 1 supports authenticated manual chat, model aliases, policy enforcement and request history. Start with the built-in deterministic mock. See [provider setup](docs/providers.md) for local Ollama and hosted Gemini.
+Self-hosted LLM infrastructure. Phase 2 adds [opt-in ordered routing and fallback](docs/phases/phase-2.md) to authenticated manual chat, model aliases, policy enforcement and request history. Start with the built-in deterministic mock. See [provider setup](docs/providers.md) for local Ollama and hosted Gemini.
 
 ## Start locally
 

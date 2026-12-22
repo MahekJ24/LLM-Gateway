@@ -602,3 +602,69 @@ async def test_cli_reconcile_keeps_unknown_usage_and_never_replays(
             assert (attempt_finished is not None) == expected_finished
             if expected_finished:
                 assert reason == "indeterminate"
+
+
+@pytest.mark.parametrize(
+    ("cross_provider", "revoke_while_waiting"),
+    [(False, False), (True, False), (True, True)],
+)
+async def test_auto_outage_requires_provider_authorization(
+    gateway: Gateway,
+    monkeypatch: pytest.MonkeyPatch,
+    cross_provider: bool,
+    revoke_while_waiting: bool,
+) -> None:
+    from llm_gateway.registry import provision, register, revoke
+
+    client, factory = gateway
+    alias = "primary" + uuid4().hex
+    await register(factory, "ollama", alias, alias)
+    key = await provision(
+        factory,
+        uuid4().hex,
+        [alias, "demo"],
+        automatic=True,
+        cross_provider=cross_provider,
+    )
+    calls: list[str] = []
+
+    async def unavailable(self: AsyncHTTPTransport, request: Request) -> Response:
+        calls.append(request.url.path)
+        if revoke_while_waiting:
+            await revoke(factory, key)
+        return Response(503)
+
+    monkeypatch.setattr(AsyncHTTPTransport, "handle_async_request", unavailable)
+    try:
+        response = await client.post(
+            CHAT,
+            json=payload("auto", uuid4().hex),
+            headers={"Authorization": f"Bearer {key}"},
+        )
+        assert calls == ["/api/chat"]
+        expected = [(1, f"ollama/{alias}", 503)]
+        if cross_provider and not revoke_while_waiting:
+            assert response.status_code == 200
+            assert (
+                ChatResponse.model_validate(response.json()).gateway.provider == "mock"
+            )
+            expected.append((2, "mock/echo", 200))
+        else:
+            assert_error(response, 503)
+            assert response.json()["error"]["code"] == "no_permitted_fallback"
+        async with factory.begin() as session:
+            attempts = await session.execute(
+                text("""SELECT attempt_number, model_id, status
+                FROM operational.request_attempts WHERE request_id=:rid ORDER BY attempt_number"""),
+                {"rid": response.headers["x-request-id"]},
+            )
+            assert [tuple(row) for row in attempts] == expected
+            if revoke_while_waiting:
+                blocked = await session.scalar(
+                    text("SELECT blocked FROM operational.requests WHERE id=:rid"),
+                    {"rid": response.headers["x-request-id"]},
+                )
+                assert "mock/echo=revalidation_failed" in blocked
+    finally:
+        if not revoke_while_waiting:
+            await revoke(factory, key)

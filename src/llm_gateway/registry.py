@@ -17,6 +17,8 @@ class Grant:
     app: str
     policy: str
     providers: tuple[str, ...]
+    automatic: bool = False
+    cross_provider: bool = False
 
 
 @dataclass(frozen=True)
@@ -35,14 +37,20 @@ def digest(key: str) -> str:
 async def authenticate(session: AsyncSession, key: str) -> Grant | None:
     row = (
         await session.execute(
-            text("""SELECT a.id,policy,providers FROM config.api_keys k
+            text("""SELECT a.id,policy,providers,automatic,cross_provider FROM config.api_keys k
         JOIN config.applications a ON a.id=k.application_id
         WHERE key_hash=:hash AND revoked_at IS NULL
         AND (expires_at IS NULL OR expires_at>now())"""),
             {"hash": digest(key)},
         )
     ).first()
-    return Grant(row.id, row.policy, tuple(row.providers)) if row else None
+    return (
+        Grant(
+            row.id, row.policy, tuple(row.providers), row.automatic, row.cross_provider
+        )
+        if row
+        else None
+    )
 
 
 async def resolve(session: AsyncSession, key: str, selector: str) -> Model | None:
@@ -101,6 +109,9 @@ async def provision(
     models: list[str],
     policy: str = "local_only",
     providers: list[str] | None = None,
+    *,
+    automatic: bool = False,
+    cross_provider: bool = False,
 ) -> str:
     if (
         not models
@@ -119,9 +130,16 @@ async def provision(
     async with factory.begin() as s:
         await s.execute(
             text(
-                "INSERT INTO config.applications(id,name,policy,providers) VALUES (:id,:n,:p,:allowed)"
+                "INSERT INTO config.applications(id,name,policy,providers,automatic,cross_provider) VALUES (:id,:n,:p,:allowed,:auto,:cross)"
             ),
-            {"id": app, "n": name, "p": policy, "allowed": providers or []},
+            {
+                "id": app,
+                "n": name,
+                "p": policy,
+                "allowed": providers or [],
+                "auto": automatic,
+                "cross": cross_provider,
+            },
         )
         await s.execute(
             text(
@@ -129,7 +147,7 @@ async def provision(
             ),
             {"h": digest(key), "id": app},
         )
-        for selector in models:
+        for priority, selector in enumerate(models):
             model_id = await s.scalar(
                 text(
                     "SELECT id FROM config.models WHERE (id=:q OR alias=:q) AND enabled"
@@ -140,9 +158,9 @@ async def provision(
                 raise ValueError("Unknown model")
             await s.execute(
                 text(
-                    "INSERT INTO config.api_key_permissions VALUES (:h,:m) ON CONFLICT DO NOTHING"
+                    "INSERT INTO config.api_key_permissions(key_hash,model_id,priority) VALUES (:h,:m,:priority) ON CONFLICT DO NOTHING"
                 ),
-                {"h": digest(key), "m": model_id},
+                {"h": digest(key), "m": model_id, "priority": priority},
             )
     return key
 
@@ -164,7 +182,7 @@ async def history(factory: Factory, key: str) -> list[dict[str, object]]:
         if grant is None:
             raise ValueError("Invalid key")
         rows = await s.execute(
-            text("""SELECT id,created_at,model_id,policy,status,reason,input_tokens,output_tokens,latency_ms
+            text("""SELECT id,created_at,model_id,policy,strategy,blocked,status,reason,input_tokens,output_tokens,latency_ms
             FROM operational.requests WHERE application_id=:a ORDER BY created_at DESC,id DESC LIMIT 20"""),
             {"a": grant.app},
         )
@@ -206,3 +224,15 @@ async def reconcile(factory: Factory) -> int:
         """)
         )
     return int(count or 0)
+
+
+async def ordered(session: AsyncSession, key: str) -> list[Model]:
+    rows = await session.execute(
+        text("""SELECT m.id,m.provider,m.native,m.context_limit,m.structured
+    FROM config.api_key_permissions g JOIN config.models m ON m.id=g.model_id
+    JOIN config.providers p ON p.id=m.provider
+    WHERE g.key_hash=:hash AND g.priority IS NOT NULL AND m.enabled AND p.enabled
+    ORDER BY g.priority,m.id"""),
+        {"hash": digest(key)},
+    )
+    return [Model(*row) for row in rows]
