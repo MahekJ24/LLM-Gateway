@@ -15,6 +15,7 @@ from fastapi import FastAPI, Request, Response, Security
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
@@ -264,6 +265,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError:
             return failure(request, 400, "invalid_request", "Invalid report parameters")
 
+    app.mount(
+        "/console",
+        StaticFiles(directory=Path(__file__).with_name("console")),
+        name="console",
+    )
     page = Path(__file__).with_name("index.html").read_text()
     # Validation errors are redacted and normalized to 400 above.
     responses = app.openapi()["paths"]["/v1/chat/completions"]["post"]["responses"]

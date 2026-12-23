@@ -1,47 +1,100 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8">
+<html lang="en">
+<head>
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LLM Gateway · Service checks</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#f6f7f5;color:#182621;font:16px/1.5 system-ui,sans-serif}
-header,main{max-width:970px;margin:auto;padding:0 5%}header,.line,nav,section{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
-header{padding-block:26px;border-bottom:1px solid #d9dfdb}header b{font-size:19px;letter-spacing:-.6px}header span{margin-left:auto}
-small,code,header span,label{font:13px/1.6 ui-monospace,monospace;color:#4a6258}
-h1{font-size:clamp(32px,5vw,50px);letter-spacing:-2px;line-height:1.12;margin:0}p{color:#51635b;margin:12px 0 26px}
-.line{justify-content:space-between;margin-top:48px}button{border:0;cursor:pointer;font:600 14px system-ui;padding:13px 20px;background:#12624b;color:white;border-radius:9px}button:disabled{opacity:.65}
-section{align-items:stretch}article{background:white;padding:24px;border:1px solid #d8e0dc;border-radius:14px;flex:1 1 310px;min-width:0}
-h2{font-size:18px;margin:0 0 4px}strong{display:block;margin:22px 0 12px;font-size:21px;color:#845823}
-.good{color:#11674a}strong:before{content:'●';font-size:14px;margin-right:9px}
-pre{background:#142b25;color:#cdf5df;padding:18px;border-radius:9px;min-height:117px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.55 monospace}
-small{display:block;overflow-wrap:anywhere;font-size:12px}nav{margin:26px 0 14px;gap:25px}a{color:#135741;font-weight:600;text-underline-offset:4px;font-size:14px}footer{border-top:1px solid #d9dfdb;margin:30px 0;padding-top:15px}
-</style>
-<header><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#125340"/><path d="M7 18h7l7-8h8M14 18l7 8h8" fill="none" stroke="#b4efb9" stroke-width="3"/></svg><b>LLM Gateway</b><span>PHASE 1 / CORE GATEWAY</span></header>
-<main><div class="line"><h1>Service checks</h1><button onclick="run()">Run checks ↻</button></div>
-<p>Each check sends a fresh request to this gateway. No model calls or API keys are needed.</p>
-<section aria-live="polite">
-<article><h2>API liveness</h2><code>/health/live</code><strong>Checking</strong><pre></pre><small></small></article>
-<article><h2>PostgreSQL readiness</h2><code>/health/ready</code><strong>Checking</strong><pre></pre><small></small></article>
-</section>
-<nav><a href="/docs">Swagger UI ↗</a><a href="/redoc">ReDoc ↗</a><a href="/metrics">Prometheus metrics ↗</a><a href="/contract/openapi.json">Chat contract ↗</a></nav>
-<footer><label id="time"></label><p>Readiness verifies the database connection, migration revision and three schemas. Manual chat is available in Swagger with a gateway key.</p></footer></main>
-<script>
-async function check(card){
- const field=s=>card.querySelector(s),status=field('strong')
- status.className='';status.textContent='Checking';field('small').textContent='';field('pre').textContent=''
- try{
- const r=await fetch(field('code').textContent,{cache:'no-store'})
- const data=await r.json()
- status.textContent='HTTP '+r.status+' · '+(data.status||'Unavailable')
- if(r.ok&&data.status)status.className='good'
- field('pre').textContent=JSON.stringify(data,null,2)
- field('small').textContent='Request ID '+r.headers.get('x-request-id')
- }catch{status.textContent='No valid response'}
-}
-async function run(){
- const b=document.querySelector('button');b.disabled=true
- await Promise.all([...document.querySelectorAll('article')].map(check))
- document.querySelector('#time').textContent='Last checked '+new Date().toLocaleTimeString()
- b.disabled=false
-}
-run()
-</script></html>
+<title>Overview · LLM Gateway</title>
+<link rel="stylesheet" href="/console/fonts.css">
+<link rel="stylesheet" href="/console/style.css">
+<script defer src="/console/app.js"></script>
+</head>
+<body>
+<aside>
+  <a class="brand" href="#overview">LLM Gateway</a>
+  <nav aria-label="Console">
+    <a href="#overview" aria-current="page">Overview</a>
+    <a href="#requests">Requests</a>
+    <a href="#providers">Providers</a>
+    <a href="#evals">Evals</a>
+    <a href="#keys">API keys</a>
+    <a href="#settings">Settings</a>
+    <a href="#services">Services</a>
+  </nav>
+</aside>
+<main>
+  <header>
+    <div><h1>Overview</h1><p id="subtitle">Sample data · last 24 hours</p></div>
+    <button id="newKey">New API key</button>
+  </header>
+  <section data-view="overview" class="stats" aria-label="Last 24 hours">
+    <article><span>Requests / 24h</span><strong>48,210</strong><span>+6.2% vs yesterday</span></article>
+    <article><span>p95 latency</span><strong>1.42 s</strong><span>−0.18 s vs yesterday</span></article>
+    <article><span>Error rate</span><strong>0.8%</strong><span>−0.3 pt vs yesterday</span></article>
+    <article><span>Tokens / 24h</span><strong>12.4 M</strong><span>+4.1% vs yesterday</span></article>
+  </section>
+  <section data-view="overview providers" class="middle">
+    <article data-view="overview" class="chart">
+      <h2>Requests over time</h2>
+      <svg viewBox="0 0 580 120" preserveAspectRatio="none" role="img" aria-label="Sample request volume trends upward over the last 24 hours">
+        <path d="M0 112H580" stroke="var(--border)"/>
+        <polyline points="0,87 53,80 105,84 159,70 210,74 264,59 316,63 370,50 422,56 475,41 527,47 580,33" vector-effect="non-scaling-stroke" stroke="var(--accent)" stroke-width="3" fill="none"/>
+      </svg>
+    </article>
+    <article><h2>Providers</h2>
+      <dl>
+        <div><dt>Gemini</dt><dd>Healthy · 412 ms</dd></div>
+        <div><dt>Ollama (local)</dt><dd>Healthy · 1.1 s</dd></div>
+        <div><dt>Mock</dt><dd>Dev only · 2 ms</dd></div>
+      </dl>
+    </article>
+  </section>
+  <div data-view="requests" class="filters" hidden>
+    <label>Provider <select id="provider"><option>All</option><option>Gemini</option><option>Ollama</option></select></label>
+    <label>Status <select id="status"><option>All</option><option>200</option><option>429</option></select></label>
+  </div>
+  <article data-view="overview requests" class="table" tabindex="0" aria-label="Recent requests">
+    <table aria-label="Sample requests">
+    <thead><tr><th>Time</th><th>Route</th><th>Provider</th><th>Status</th><th>Latency</th><th>Tokens</th></tr></thead>
+    <tbody>
+      <tr><td>14:02:11</td><td>chat-default</td><td>Gemini</td><td>200</td><td>388 ms</td><td>1,204</td></tr>
+      <tr><td>14:02:09</td><td>chat-default</td><td>Ollama</td><td>200</td><td>1.2 s</td><td>860</td></tr>
+      <tr class="error"><td>14:02:04</td><td>chat-default</td><td>Gemini</td><td>429</td><td>61 ms</td><td>0</td></tr>
+      <tr><td>14:02:04</td><td>chat-default</td><td>Ollama</td><td>200</td><td>1.4 s</td><td>911</td></tr>
+      <tr><td>14:01:58</td><td>summarize</td><td>Gemini</td><td>200</td><td>702 ms</td><td>2,310</td></tr>
+    </tbody>
+    </table>
+    <p id="empty" hidden>No requests match these filters.</p>
+  </article>
+  <article data-view="evals" hidden>
+    <h2>Evaluation runs</h2><p>Model comparisons and dataset scores will appear here when evaluation runs are available.</p>
+  </article>
+  <article data-view="keys" hidden>
+    <h2>Gateway keys</h2><p>Operators manage application access through the CLI. Select New API key to see the command for a local demo key.</p>
+  </article>
+  <article data-view="settings" hidden>
+    <h2>Console theme</h2>
+    <div class="themes"><button data-theme="mint">Mint</button><button data-theme="indigo">Indigo</button><button data-theme="amber">Amber</button></div>
+  </article>
+  <section data-view="services" hidden>
+    <article>
+      <h2>Service checks</h2>
+      <dl>
+        <div><dt><a href="/health/live">API liveness</a></dt><dd id="live">Checking…</dd></div>
+        <div><dt><a href="/health/ready">PostgreSQL readiness</a></dt><dd id="ready">Checking…</dd></div>
+      </dl>
+      <button id="check">Run checks</button>
+    </article>
+    <article><h2>Developer tools</h2><div class="links">
+      <a href="/docs">Swagger UI ↗</a><a href="/redoc">ReDoc ↗</a><a href="/metrics">Prometheus metrics ↗</a><a href="/contract/openapi.json">Chat contract ↗</a>
+    </div></article>
+  </section>
+</main>
+<dialog aria-labelledby="dialogTitle">
+  <h2 id="dialogTitle">New API key</h2>
+  <p>Run this command in the project directory to issue a local-only mock key. Replace my-app with a unique application name.</p>
+  <code>docker compose exec -T api python -m llm_gateway.cli issue my-app demo</code>
+  <p>Store the key securely. It is shown only once. Opening this dialog creates no credentials.</p>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+</body>
+</html>
