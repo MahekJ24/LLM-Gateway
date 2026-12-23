@@ -13,6 +13,8 @@
   <a class="brand" href="#overview">LLM Gateway</a>
   <nav aria-label="Console">
     <a href="#overview" aria-current="page">Overview</a>
+    <a href="#apps">Applications</a>
+    <a href="#play">Playground</a>
     <a href="#requests">Requests</a>
     <a href="#providers">Providers</a>
     <a href="#evals">Evals</a>
@@ -20,12 +22,26 @@
     <a href="#settings">Settings</a>
     <a href="#services">Services</a>
   </nav>
+  <div class="account"><small id="workspace">Workspace</small><button id="authButton" data-logout="Sign out">Sign in</button></div>
 </aside>
 <main>
+  <div class="toolbar" hidden><label>Application <select id="current"></select></label><button class="quiet" id="refresh">Refresh</button></div>
+  <p id="notice" role="status" hidden></p>
   <header>
     <div><h1>Overview</h1><p id="subtitle">Sample data · last 24 hours</p></div>
     <button id="newKey">New API key</button>
   </header>
+  <article data-view="apps" hidden><h2>Workspace applications</h2><div id="appList"></div></article>
+  <article data-view="play" hidden>
+    <h2>Test a request</h2>
+    <form id="playForm">
+      <label>Model<select id="playModel" required></select></label>
+      <label>Prompt<textarea id="prompt" rows="5" required placeholder="Enter a synthetic test prompt"></textarea></label>
+      <p id="playPolicy"></p>
+      <button>Run request</button>
+    </form>
+    <pre id="answer" aria-live="polite"></pre>
+  </article>
   <section data-view="overview" class="stats" aria-label="Last 24 hours">
     <article><span>Requests / 24h</span><strong>48,210</strong><span>+6.2% vs yesterday</span></article>
     <article><span>p95 latency</span><strong>1.42 s</strong><span>−0.18 s vs yesterday</span></article>
@@ -41,7 +57,7 @@
       </svg>
     </article>
     <article><h2>Providers</h2>
-      <dl>
+      <dl id="providerList">
         <div><dt>Gemini</dt><dd>Healthy · 412 ms</dd></div>
         <div><dt>Ollama (local)</dt><dd>Healthy · 1.1 s</dd></div>
         <div><dt>Mock</dt><dd>Dev only · 2 ms</dd></div>
@@ -69,7 +85,7 @@
     <h2>Evaluation runs</h2><p>Model comparisons and dataset scores will appear here when evaluation runs are available.</p>
   </article>
   <article data-view="keys" hidden>
-    <h2>Gateway keys</h2><p>Operators manage application access through the CLI. Select New API key to see the command for a local demo key.</p>
+    <h2>Gateway keys</h2><div id="keyList">Sign in to issue and revoke application keys.</div>
   </article>
   <article data-view="settings" hidden>
     <h2>Console theme</h2>
@@ -89,12 +105,38 @@
     </div></article>
   </section>
 </main>
-<dialog aria-labelledby="dialogTitle">
-  <h2 id="dialogTitle">New API key</h2>
-  <p>Run this command in the project directory to issue a local-only mock key. Replace my-app with a unique application name.</p>
-  <code>docker compose exec -T api python -m llm_gateway.cli issue my-app demo</code>
-  <p>Store the key securely. It is shown only once. Opening this dialog creates no credentials.</p>
-  <form method="dialog"><button>Close</button></form>
+<dialog id="loginBox" aria-label="Owner sign in">
+  <form id="loginForm">
+    <h2>Sign in to your workspace</h2>
+    <label>Owner secret<input type="password" id="secret" required autocomplete="off"></label>
+    <p>Use the owner secret from your deployment operator. Provider keys and application keys cannot sign in.</p>
+    <details><summary>Self-hosted setup</summary><code>docker compose exec -T api python -m llm_gateway.cli owner you@example.com "My workspace"</code></details>
+    <button>Sign in</button>
+  </form>
 </dialog>
+<dialog id="appBox" aria-label="Application settings">
+  <form id="appForm">
+    <h2 id="editorTitle">Create application</h2>
+    <label>Application name<input id="appName" maxlength="80" required placeholder="Resume analyzer"></label>
+    <label>Description<input id="description" maxlength="500"></label>
+    <label>Environment<select id="environment"><option>development</option><option>production</option></select></label>
+    <label>Privacy policy<select id="policy"><option>local_only</option><option>provider_restricted</option><option>flexible</option></select></label>
+    <fieldset><legend>Permitted models · first choice first</legend><div id="choices"></div></fieldset>
+    <small>Restricted provider access follows the selected models. Local only excludes hosted models.</small>
+    <label>Estimated cost ceiling per attempt (millionths of USD)<input type="number" min="0" step="1" id="cap" placeholder="No ceiling"></label>
+    <label><input type="checkbox" id="auto" checked> Automatic selection</label>
+    <label><input type="checkbox" id="cross"> Authorize cross-provider fallback</label>
+    <button>Save application</button>
+  </form>
+</dialog>
+<dialog id="keyBox" aria-label="New API key">
+  <form id="keyForm"><h2>New API key</h2>
+    <p id="keyTarget"></p><label>Key name<input id="keyName" maxlength="80" required placeholder="Django development"></label>
+    <button>Generate key</button>
+  </form>
+  <div id="issued" hidden><h2>Save this key now</h2><p>It will only be displayed once. Store it in your application's secret manager.</p>
+  <code id="keyValue"></code><p>Send it as a bearer token to</p><code id="apiUrl"></code></div>
+</dialog>
+<script defer src="/console/owner.js"></script>
 </body>
 </html>

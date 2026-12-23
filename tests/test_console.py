@@ -51,3 +51,77 @@ def test_console_self_contained(console: str) -> None:
         console,
         re.IGNORECASE,
     )
+
+
+def test_owner_controls(console: str) -> None:
+    for label in (
+        "Sign in",
+        "Applications",
+        "Create application",
+        "Playground",
+        "Sign out",
+        "Workspace",
+    ):
+        assert label in console
+
+
+async def test_playground_scope(db_url: str) -> None:
+    from uuid import uuid4
+
+    from llm_gateway.management import create_owner
+
+    app = create_app(Settings(database_url=db_url))
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+
+        async def signin() -> None:
+            secret = await create_owner(
+                app.state.sessions, uuid4().hex + "@example.com", "Sandbox"
+            )
+            client.headers["Authorization"] = (
+                "Bearer "
+                + (await client.post("/manage/login", json={"secret": secret})).json()[
+                    "token"
+                ]
+            )
+
+        await signin()
+        app_id = (
+            await client.post(
+                "/manage/apps", json={"name": "Demo", "models": ["mock/echo"]}
+            )
+        ).json()["id"]
+        url = "/manage/apps/" + app_id + "/play"
+        body = {
+            "model": "mock/echo",
+            "messages": [{"role": "user", "content": "synthetic"}],
+        }
+        assert (await client.post(url, json=body)).json()["choices"][0]["message"][
+            "content"
+        ] == "synthetic"
+        data = (await client.get("/manage/apps/" + app_id + "/overview")).json()
+        assert (
+            not data["keys"]
+            and len(data["requests"]) == 1
+            and "synthetic" not in str(data)
+        )
+        await signin()
+        assert (await client.post(url, json=body)).status_code == 404
+
+
+async def test_init_owner(
+    db_url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import sys
+    from uuid import uuid4
+
+    from llm_gateway import cli
+
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    monkeypatch.setattr(
+        sys, "argv", ["gateway", "owner", uuid4().hex + "@example.com", "Demo"]
+    )
+    await cli.main()
+    assert capsys.readouterr().out.strip().startswith("owner_")

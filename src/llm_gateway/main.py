@@ -25,7 +25,7 @@ from prometheus_client import (
 )
 from starlette.exceptions import HTTPException
 
-from . import accounting, db
+from . import accounting, db, management
 from .config import Settings
 from .contracts import ChatRequest, ChatResponse, ErrorResponse
 from .gateway import complete, unique_object
@@ -105,6 +105,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
+    app.include_router(management.router)
+    app.state.settings = config
+    app.state.telemetry = telemetry
+
     @app.middleware("http")
     async def observe(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
@@ -113,6 +117,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         rid = uuid4().hex
         request.state.request_id = rid
         try:
+            if request.url.path.startswith("/manage/") and request.method in {
+                "POST",
+                "PUT",
+            }:
+                try:
+                    raw = await request.body()
+                    if raw:
+                        json.loads(raw, object_pairs_hook=unique_object)
+                except (ValueError, RecursionError):
+                    return failure(request, 400, "invalid_request", "Invalid JSON")
             response = await call_next(request)
         except Exception as exc:  # noqa: BLE001 - sanitize failures at the HTTP boundary
             log.error(json.dumps({"request_id": rid, "failure": type(exc).__name__}))

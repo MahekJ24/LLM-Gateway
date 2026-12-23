@@ -95,3 +95,28 @@ code{display:block;padding:12px;overflow-wrap:anywhere;font-size:14px}
   strong{font-size:clamp(21px,6.5vw,30px)}
   dl div{flex-wrap:wrap}
 }
+.account{margin:28px 10px 0;padding-top:18px;border-top:1px solid var(--border);display:grid;gap:12px;overflow-wrap:anywhere}
+small,legend{color:var(--muted)}
+.toolbar,.row{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap}
+.row{border-top:1px solid var(--border);padding:14px 0;overflow-wrap:anywhere}
+.row:last-child{padding-bottom:0}
+.row div{min-width:0;flex:1}
+.quiet,.account button,dialog .close{background:transparent;border:1px solid var(--border);color:var(--ink);padding:8px 14px}
+.toolbar select{max-width:min(60vw,360px)}
+form:not([method]){display:grid;gap:14px}
+form h2,form p{margin:0}
+form label{display:block;color:var(--muted);font-size:14px}
+form select,input:not([type=checkbox]),textarea,fieldset{display:block;border-radius:8px;border:1px solid var(--border);color:var(--ink);background:var(--bg);padding:10px;margin:6px 0 0;width:100%;min-width:0;font:inherit}
+fieldset{margin:0}input{accent-color:var(--accent)}
+textarea{resize:vertical}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--accent)}
+dialog .close{margin-top:12px;width:100%}
+dialog p{overflow-wrap:anywhere}dialog form p{margin:0}
+dialog small,summary{font-size:13px}summary{cursor:pointer}
+dialog form{min-width:0;grid-template-columns:minmax(0,1fr)}
+#notice,dialog .problem{color:var(--error)}
+#playPolicy{font:13px var(--mono)}
+#choices .row{padding:6px 0;border:0}
+#choices label{overflow-wrap:anywhere;flex:1}
+#choices button{padding:4px 9px}
+@media(max-width:900px){.account{display:flex;align-items:center;justify-content:space-between;margin:12px 0 0;padding-top:10px}.account button{flex-shrink:0}}
+.signed .stats strong{font-size:clamp(20px,2vw,34px);overflow-wrap:anywhere}.signed dd, header p{overflow-wrap:anywhere}#keyBox:has(#keyForm button:disabled) .close{display:none}

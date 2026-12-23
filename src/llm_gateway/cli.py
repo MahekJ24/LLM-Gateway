@@ -6,13 +6,17 @@ import json
 import sys
 from decimal import Decimal
 
-from . import accounting, db, maintenance, registry
+from . import accounting, db, maintenance, management, registry
 from .config import Settings
 
 
 async def main() -> None:
     parser = argparse.ArgumentParser()
     subs = parser.add_subparsers(dest="command", required=True)
+    owner = subs.add_parser("owner")
+    owner.add_argument("email")
+    owner.add_argument("workspace")
+    owner.add_argument("--model", action="append")
     new = subs.add_parser("register")
     new.add_argument("provider", choices=["gemini", "ollama"])
     new.add_argument("model")
@@ -80,6 +84,15 @@ async def main() -> None:
             print(
                 json.dumps(
                     {"job": args.command, "dry_run": not args.apply, "count": count}
+                )
+            )
+        elif args.command == "owner":
+            print(
+                await management.create_owner(
+                    factory,
+                    args.email,
+                    args.workspace,
+                    tuple(args.model or ["mock/echo"]),
                 )
             )
         elif args.command == "reconcile":

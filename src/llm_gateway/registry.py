@@ -67,7 +67,10 @@ async def resolve(session: AsyncSession, key: str, selector: str) -> Model | Non
             text("""SELECT m.id,m.provider,m.native,m.context_limit,m.structured,m.tasks,m.cost_micros
         FROM config.models m JOIN config.providers p ON p.id=m.provider
         JOIN config.api_key_permissions g ON g.model_id=m.id
-        WHERE g.key_hash=:hash AND (m.alias=:model OR m.id=:model)
+        WHERE EXISTS (SELECT 1 FROM config.api_keys k JOIN config.applications a ON a.id=k.application_id
+        WHERE k.key_hash=g.key_hash AND (a.workspace_id IS NULL OR EXISTS (
+        SELECT 1 FROM config.workspace_models w WHERE w.workspace_id=a.workspace_id AND w.model_id=m.id)))
+        AND g.key_hash=:hash AND (m.alias=:model OR m.id=:model)
         AND p.enabled AND m.enabled"""),
             {"hash": digest(key), "model": selector},
         )
@@ -258,7 +261,10 @@ async def ordered(session: AsyncSession, key: str) -> list[Model]:
         text("""SELECT m.id,m.provider,m.native,m.context_limit,m.structured,m.tasks,m.cost_micros
     FROM config.api_key_permissions g JOIN config.models m ON m.id=g.model_id
     JOIN config.providers p ON p.id=m.provider
-    WHERE g.key_hash=:hash AND g.priority IS NOT NULL AND m.enabled AND p.enabled
+    WHERE EXISTS (SELECT 1 FROM config.api_keys k JOIN config.applications a ON a.id=k.application_id
+        WHERE k.key_hash=g.key_hash AND (a.workspace_id IS NULL OR EXISTS (
+        SELECT 1 FROM config.workspace_models w WHERE w.workspace_id=a.workspace_id AND w.model_id=m.id)))
+        AND g.key_hash=:hash AND g.priority IS NOT NULL AND m.enabled AND p.enabled
     ORDER BY g.priority,m.id"""),
         {"hash": digest(key)},
     )

@@ -23,7 +23,6 @@ let initial = 'mint'
 try { initial = localStorage.getItem('gateway-theme') || initial } catch {}
 theme(initial)
 all('.themes button').forEach(button => button.onclick = () => theme(button.dataset.theme))
-$('#newKey').onclick = () => $('dialog').showModal()
 
 async function runChecks() {
   $('#check').disabled = true
@@ -55,6 +54,7 @@ function navigate() {
   })[view] || 'Sample data · last 24 hours'
   $('#newKey').hidden = !['overview','keys'].includes(view)
   if (view === 'services') runChecks()
+  window.showWorkspace?.(view)
   if (view === 'overview') {
     filters.forEach(field => field.selectedIndex = 0)
     filterRows()

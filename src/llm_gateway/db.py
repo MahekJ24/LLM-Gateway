@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import (
 
 from .config import Settings
 
-HEAD = "0006_daily"
+HEAD = "0007_workspace"
 
 
 def create_engine(settings: Settings) -> AsyncEngine:
