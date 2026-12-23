@@ -4,8 +4,9 @@ import argparse
 import asyncio
 import json
 import sys
+from decimal import Decimal
 
-from . import db, registry
+from . import accounting, db, registry
 from .config import Settings
 
 
@@ -37,6 +38,10 @@ async def main() -> None:
         switch = subs.add_parser(action)
         switch.add_argument("kind", choices=["model", "provider"])
         switch.add_argument("identifier")
+    price = subs.add_parser("price")
+    price.add_argument("model")
+    price.add_argument("input_rate", type=Decimal)
+    price.add_argument("output_rate", type=Decimal)
     subs.add_parser("history")
     subs.add_parser("revoke")
     args = parser.parse_args()
@@ -49,6 +54,12 @@ async def main() -> None:
             )
         elif args.command == "reconcile":
             print(await registry.reconcile(factory))
+        elif args.command == "price":
+            print(
+                await accounting.price(
+                    factory, args.model, args.input_rate, args.output_rate
+                )
+            )
         elif args.command == "register":
             await registry.register(
                 factory,

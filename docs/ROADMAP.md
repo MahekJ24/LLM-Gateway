@@ -1,6 +1,6 @@
 # Delivery roadmap
 
-Phase 0 was reviewed. Phase 1 is in progress, with live Gemini verification pending. Each row depends on the preceding phase. Close each phase with test evidence, updated documentation, known limitations and owner approval.
+Phase 2 is implemented and verified. Phase 3 observability and usage accounting are in progress. Each row depends on the preceding phase. Close each phase with test evidence, updated documentation, known limitations and owner approval.
 
 | Phase | Build in order | Evidence for review |
 | --- | --- | --- |

@@ -10,7 +10,7 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import providers, registry
+from . import accounting, providers, registry
 from .config import Settings
 from .contracts import ChatRequest, ChatResponse, JsonOutput, StringProperty
 from .reliability import Circuit, delay
@@ -21,6 +21,7 @@ from .routing import (
     fallback_enabled,
     plan,
 )
+from .telemetry import Telemetry
 
 
 def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -132,7 +133,11 @@ async def finalize(factory: registry.Factory, values: dict[str, Any]) -> None:
                 ]:
                     if table == "requests" and values["continuing"]:
                         continue
-                    extra = ",model_id=:selected" if table == "requests" else ""
+                    extra = (
+                        ",model_id=:selected"
+                        if table == "requests"
+                        else ",estimated_usd=:cost"
+                    )
                     params = {**values, "latency": latency}
                     if table == "requests" and values["exhausted"]:
                         params.update(status=503, reason="no_permitted_fallback")
@@ -153,6 +158,7 @@ async def complete(
     key: str,
     rid: str,
     circuits: dict[str, Circuit],
+    telemetry: Telemetry,
 ) -> ChatResponse:
     start = time.monotonic()
     try:
@@ -203,10 +209,23 @@ async def complete(
                     acquired = True
                     generation = circuit.generation
                     number += 1
+                    rates = (
+                        await session.execute(
+                            text(
+                                """SELECT version,input_rate,output_rate FROM config.pricing WHERE model_id=:m ORDER BY version DESC LIMIT 1"""
+                            ),
+                            {"m": model.id},
+                        )
+                    ).first()
                     await session.execute(
                         text("""INSERT INTO operational.request_attempts
-                    (request_id,attempt_number,model_id) VALUES (:id,:number,:model)"""),
-                        {"id": rid, "number": number, "model": model.id},
+                    (request_id,attempt_number,model_id,pricing_version) VALUES (:id,:number,:model,:version)"""),
+                        {
+                            "id": rid,
+                            "number": number,
+                            "model": model.id,
+                            "version": rates.version if rates else None,
+                        },
                     )
             if denial:
                 if skip:
@@ -274,11 +293,26 @@ async def complete(
             if req.model == "auto"
             else "manual"
         )
+        cost = (
+            accounting.estimate(i, o, rates.input_rate, rates.output_rate)
+            if rates
+            else None
+        )
+        telemetry.record(
+            model.provider,
+            reason,
+            error.code if error else "success",
+            now - dispatch,
+            i,
+            o,
+            cost,
+        )
         await finalize(
             factory,
             {
                 "number": number,
                 "selected": model.id,
+                "cost": cost,
                 "continuing": continuing,
                 "exhausted": exhausted,
                 "status": error.status if error else 200,

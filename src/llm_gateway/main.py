@@ -24,12 +24,13 @@ from prometheus_client import (
 )
 from starlette.exceptions import HTTPException
 
-from . import db
+from . import accounting, db
 from .config import Settings
 from .contracts import ChatRequest, ChatResponse, ErrorResponse
 from .gateway import complete, unique_object
 from .reliability import Circuit
 from .routing import Rejected
+from .telemetry import Telemetry
 
 log = logging.getLogger("uvicorn.error.gateway")
 bearer = HTTPBearer(auto_error=False)
@@ -53,6 +54,7 @@ def failure(request: Request, status: int, code: str, message: str) -> JSONRespo
 def create_app(settings: Settings | None = None) -> FastAPI:
     config = settings or Settings.from_env()
     registry = CollectorRegistry()
+    telemetry = Telemetry(registry)
     blocked = Gauge(
         "gateway_provider_blocked",
         "Provider cooldown or active recovery probe",
@@ -97,7 +99,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="LLM Gateway",
-        description="Phase 2 · Policy-based chat routing",
+        description="Phase 3 · Chat, request history and usage",
         version="0.1.0",
         lifespan=lifespan,
     )
@@ -106,6 +108,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def observe(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
+        started = time.monotonic()
         rid = uuid4().hex
         request.state.request_id = rid
         try:
@@ -115,6 +118,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = failure(request, 500, "internal_error", "Request failed")
         response.headers["X-Request-ID"] = rid
         response.headers["Cache-Control"] = "no-store"
+        if request.url.path == "/v1/chat/completions":
+            telemetry.chat.labels(str(response.status_code)).observe(
+                time.monotonic() - started
+            )
         requests.labels(str(response.status_code)).inc()
         log.info(
             json.dumps(
@@ -191,7 +198,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         body: ChatRequest,
         auth: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
     ) -> ChatResponse | Response:
-        """Use an authorized model alias or provider/model. Automatic routing is reserved."""
+        """Use an authorized model alias or provider/model. Use auto with an authorized routing policy."""
         if not auth or len(request.headers.getlist("authorization")) != 1:
             return failure(
                 request, 401, "invalid_key", "One gateway bearer key is required"
@@ -211,11 +218,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 auth.credentials,
                 request.state.request_id,
                 app.state.circuits,
+                telemetry,
             )
         except Rejected as exc:
             return failure(
                 request, exc.status, exc.code, exc.code.replace("_", " ").capitalize()
             )
+
+    @app.get("/v1/requests", response_model=None)
+    @app.get("/v1/usage", response_model=None)
+    async def reports(
+        request: Request,
+        auth: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
+        limit: int = 20,
+        cursor: str | None = None,
+        period: str = "day",
+    ) -> Any:
+        """Application-scoped metadata. Use limit/cursor for history and day/month for usage."""
+        try:
+            if not auth or len(request.headers.getlist("authorization")) != 1:
+                raise PermissionError
+            if request.url.path.endswith("/usage"):
+                return await accounting.summary(
+                    app.state.sessions, auth.credentials, period
+                )
+            return await accounting.explore(
+                app.state.sessions, auth.credentials, limit, cursor
+            )
+        except PermissionError:
+            return failure(
+                request, 401, "invalid_key", "One valid gateway key is required"
+            )
+        except ValueError:
+            return failure(request, 400, "invalid_request", "Invalid report parameters")
 
     page = Path(__file__).with_name("index.html").read_text()
     # Validation errors are redacted and normalized to 400 above.
