@@ -226,6 +226,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
 
     @app.get("/v1/requests", response_model=None)
+    @app.get("/v1/usage/daily", response_model=None)
     @app.get("/v1/usage", response_model=None)
     async def reports(
         request: Request,
@@ -233,17 +234,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         limit: int = 20,
         cursor: str | None = None,
         period: str = "day",
+        status: int | None = None,
+        model: str | None = None,
+        provider: str | None = None,
     ) -> Any:
         """Application-scoped metadata. Use limit/cursor for history and day/month for usage."""
         try:
             if not auth or len(request.headers.getlist("authorization")) != 1:
                 raise PermissionError
+            if request.url.path.endswith("/daily"):
+                return await accounting.daily(app.state.sessions, auth.credentials)
             if request.url.path.endswith("/usage"):
                 return await accounting.summary(
                     app.state.sessions, auth.credentials, period
                 )
             return await accounting.explore(
-                app.state.sessions, auth.credentials, limit, cursor
+                app.state.sessions,
+                auth.credentials,
+                limit,
+                cursor,
+                status=status,
+                model=model,
+                provider=provider,
             )
         except PermissionError:
             return failure(

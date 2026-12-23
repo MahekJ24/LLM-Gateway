@@ -6,7 +6,7 @@ import json
 import sys
 from decimal import Decimal
 
-from . import accounting, db, registry
+from . import accounting, db, maintenance, registry
 from .config import Settings
 
 
@@ -34,6 +34,14 @@ async def main() -> None:
     issue.add_argument("--max-cost-micros", type=int)
     issue.add_argument("--cross-provider", action="store_true")
     subs.add_parser("reconcile")
+    for job in ("rollup", "cleanup", "expire"):
+        command = subs.add_parser(job, allow_abbrev=False)
+        command.add_argument("--application-id")
+        command.add_argument(
+            "--apply", action="store_true", help="Commit changes. Omit to preview."
+        )
+        if job != "rollup":
+            command.add_argument("--limit", type=int, default=100)
     for action in ("enable", "disable"):
         switch = subs.add_parser(action)
         switch.add_argument("kind", choices=["model", "provider"])
@@ -51,6 +59,28 @@ async def main() -> None:
         if args.command in ("enable", "disable"):
             await registry.set_enabled(
                 factory, args.kind, args.identifier, args.command == "enable"
+            )
+        elif args.command in ("rollup", "cleanup", "expire"):
+            if args.command == "rollup":
+                count = await maintenance.rollup(
+                    factory, dry_run=not args.apply, application_id=args.application_id
+                )
+            else:
+                maintenance_job = (
+                    maintenance.cleanup
+                    if args.command == "cleanup"
+                    else maintenance.expire
+                )
+                count = await maintenance_job(
+                    factory,
+                    dry_run=not args.apply,
+                    limit=args.limit,
+                    application_id=args.application_id,
+                )
+            print(
+                json.dumps(
+                    {"job": args.command, "dry_run": not args.apply, "count": count}
+                )
             )
         elif args.command == "reconcile":
             print(await registry.reconcile(factory))

@@ -51,7 +51,14 @@ async def price(
 
 
 async def explore(
-    factory: registry.Factory, key: str, limit: int = 20, cursor: str | None = None
+    factory: registry.Factory,
+    key: str,
+    limit: int = 20,
+    cursor: str | None = None,
+    *,
+    status: int | None = None,
+    model: str | None = None,
+    provider: str | None = None,
 ) -> dict[str, Any]:
     if not 1 <= limit <= 100:
         raise ValueError("Invalid page size")
@@ -72,6 +79,17 @@ async def explore(
                 raise ValueError("Bad cursor")
             params.update(ts=ts, rid=identifier)
             boundary = " AND (created_at,id)<(:ts,:rid)"
+        if status is not None:
+            if not 100 <= status <= 599:
+                raise ValueError("Invalid status")
+            params["status"] = status
+            boundary += " AND status=:status"
+        if model is not None:
+            params["model"] = model
+            boundary += " AND model_id=:model"
+        if provider is not None:
+            params["provider"] = provider
+            boundary += " AND split_part(model_id,'/',1)=:provider"
         result = await s.execute(
             text(
                 """SELECT id,created_at,requested_model,model_id,policy,strategy,reason,status,
@@ -123,19 +141,57 @@ async def summary(
         if not grant:
             raise PermissionError
         result = await s.execute(
-            text("""SELECT date_trunc(:period,a.created_at AT TIME ZONE 'UTC')::date AS bucket,
-            a.model_id,count(*) AS attempts,count(distinct a.request_id) AS requests,
-            count(*) FILTER(WHERE a.status>=400) AS failed_attempts,
-            count(*) FILTER(WHERE a.finished_at IS NULL) AS pending_attempts,
-            sum(a.input_tokens)::text AS known_input_tokens,sum(a.output_tokens)::text AS known_output_tokens,
-            count(*)-count(a.estimated_usd) AS unknown_costs,
-            sum(a.estimated_usd)::text AS known_usd,
-            CASE WHEN count(*)=count(a.estimated_usd) THEN sum(a.estimated_usd)::text END AS estimated_usd,
-            avg(a.latency_ms) AS mean_ms,percentile_cont(0.5) WITHIN GROUP(ORDER BY a.latency_ms) AS median_ms,
-            percentile_cont(0.95) WITHIN GROUP(ORDER BY a.latency_ms) AS p95_ms,
-            percentile_cont(0.99) WITHIN GROUP(ORDER BY a.latency_ms) AS p99_ms
+            text("""WITH model_days AS (
+          SELECT bucket,model_id,attempts,requests,failed_attempts,pending_attempts,
+          known_input_tokens,known_output_tokens,unknown_costs,known_usd,latency_sum_ms,latency_count,
+          median_ms,p95_ms,p99_ms,false AS archived
+          FROM operational.detail_models v WHERE application_id=:app AND NOT EXISTS
+          (SELECT 1 FROM operational.daily d WHERE d.application_id=:app AND d.bucket=v.bucket AND d.sealed)
+          UNION ALL
+          SELECT d.bucket,m.*,true FROM operational.daily d CROSS JOIN LATERAL
+          jsonb_to_recordset(d.totals->'models') AS m(model_id text,attempts bigint,requests bigint,
+          failed_attempts bigint,pending_attempts bigint,known_input_tokens numeric,known_output_tokens numeric,
+          unknown_costs bigint,known_usd numeric,latency_sum_ms numeric,latency_count bigint,
+          median_ms float8,p95_ms float8,p99_ms float8)
+          WHERE d.application_id=:app AND d.sealed
+        ), grouped AS (
+          SELECT date_trunc(:period,bucket::timestamp)::date AS bucket,model_id,
+          sum(attempts)::bigint AS attempts,sum(requests)::bigint AS requests,
+          sum(failed_attempts)::bigint AS failed_attempts,sum(pending_attempts)::bigint AS pending_attempts,
+          sum(known_input_tokens)::text AS known_input_tokens,sum(known_output_tokens)::text AS known_output_tokens,
+          sum(unknown_costs)::bigint AS unknown_costs,sum(known_usd)::text AS known_usd,
+          CASE WHEN sum(unknown_costs)=0 THEN sum(known_usd)::text END AS estimated_usd,
+          (sum(latency_sum_ms)/nullif(sum(latency_count),0))::float8 AS mean_ms,
+          count(*) AS days,bool_or(archived) AS archived,
+          max(median_ms) AS median,max(p95_ms) AS p95,max(p99_ms) AS p99
+          FROM model_days GROUP BY 1,2)
+          SELECT bucket,model_id,attempts,requests,failed_attempts,pending_attempts,known_input_tokens,
+          known_output_tokens,unknown_costs,known_usd,estimated_usd,mean_ms,
+          CASE WHEN days=1 THEN median ELSE q.p[1] END AS median_ms,
+          CASE WHEN days=1 THEN p95 ELSE q.p[2] END AS p95_ms,
+          CASE WHEN days=1 THEN p99 ELSE q.p[3] END AS p99_ms
+          FROM grouped g LEFT JOIN LATERAL (
+            SELECT percentile_cont(ARRAY[0.5,0.95,0.99]) WITHIN GROUP(ORDER BY a.latency_ms) AS p
             FROM operational.requests r JOIN operational.request_attempts a ON a.request_id=r.id
-            WHERE r.application_id=:app GROUP BY 1,2 ORDER BY 1 DESC,2"""),
+            WHERE g.days>1 AND NOT g.archived AND r.application_id=:app AND a.model_id=g.model_id
+            AND date_trunc(:period,r.created_at AT TIME ZONE 'UTC')::date=g.bucket
+          ) q ON true ORDER BY 1 DESC,2"""),
             {"app": grant.app, "period": period},
         )
         return [dict(row) for row in result.mappings()]
+
+
+async def daily(factory: registry.Factory, key: str) -> list[dict[str, Any]]:
+    async with factory.begin() as s:
+        grant = await registry.authenticate(s, key)
+        if not grant:
+            raise PermissionError
+        rows = await s.execute(
+            text("""SELECT bucket,totals-'models' AS data FROM operational.daily
+            WHERE application_id=:app AND sealed
+            UNION ALL SELECT bucket,totals-'models' FROM operational.day_snapshots v
+            WHERE application_id=:app AND NOT EXISTS (SELECT 1 FROM operational.daily d
+            WHERE d.application_id=:app AND d.bucket=v.bucket AND d.sealed) ORDER BY 1 DESC"""),
+            {"app": grant.app},
+        )
+        return [{"bucket": r.bucket, **r.data} for r in rows]

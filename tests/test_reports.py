@@ -29,6 +29,14 @@ async def test_reports(db_url: str) -> None:
         history = await client.get("/v1/requests")
         assert history.json()["items"][0]["id"] == r.headers["X-Request-ID"]
         assert history.json()["items"][0]["estimated_usd"] is None
+        assert (await client.get("/v1/requests?status=403")).json()["items"] == []
+        assert (await client.get("/v1/requests?provider=gemini")).json()["items"] == []
+        assert (await client.get("/v1/requests?model=mock/echo&status=200")).json()[
+            "items"
+        ]
+        assert (await client.get("/v1/requests?status=999")).status_code == 400
+        daily = await client.get("/v1/usage/daily")
+        assert daily.json()[0]["requests"] == 1 and daily.json()[0]["attempts"] == 1
         usage = await client.get("/v1/usage?period=month")
         assert usage.json()[0]["unknown_costs"] == 1
         assert (await client.get("/v1/requests?cursor=invalid")).status_code == 400
