@@ -1,5 +1,7 @@
 # LLM Gateway
 
+[Phase 6.2 workspace and access guide](docs/phases/phase-6.2.md)
+
 [Phase 6.1 invite-only sign-in and account recovery](docs/phases/phase-6.1.md) · [Phase 6 decisions and checklist](docs/adr/0005-phase-6.md)
 
 [Phase 5 regression gates and CI guide](docs/phases/phase-5.md)

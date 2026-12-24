@@ -12,8 +12,9 @@ from sqlalchemy import text
 
 from .gateway import unique_object
 from .hub import Hello, Link, Reply
-from .management import Body, Label, owner
+from .management import Body, Label
 from .registry import Factory, digest
+from .tenancy import authorize
 
 router = APIRouter(prefix="/manage", tags=["Devices"])
 
@@ -38,12 +39,18 @@ async def register(request: Request, body: Label) -> dict[str, str]:
     code = secrets.token_urlsafe(24)
     did = uuid4().hex
     async with request.app.state.sessions.begin() as s:
-        ws = await owner(s, request)
+        ws = await authorize(s, request, minimum="admin")
         await s.execute(
             text(
-                "INSERT INTO config.devices(id,workspace_id,name,pairing_hash) VALUES(:id,:ws,:name,:h)"
+                "INSERT INTO config.devices(id,workspace_id,name,pairing_hash,issued_by) VALUES(:id,:ws,:name,:h,:issuer)"
             ),
-            {"id": did, "ws": ws, "name": body.name, "h": digest(code)},
+            {
+                "id": did,
+                "ws": ws,
+                "name": body.name,
+                "h": digest(code),
+                "issuer": request.state.actor.uid,
+            },
         )
     return {"id": did, "code": code}
 
@@ -65,7 +72,7 @@ async def pair(request: Request, body: Pair) -> dict[str, str]:
 @router.get("/devices")
 async def listing(request: Request) -> list[dict[str, Any]]:
     async with request.app.state.sessions.begin() as s:
-        ws = await owner(s, request)
+        ws = await authorize(s, request, minimum="admin")
         rows = await s.execute(
             text("""SELECT d.id,d.name,d.revoked,d.token_hash IS NOT NULL paired,d.expires_at,
         (SELECT count(*) FROM operational.request_attempts t WHERE t.device_id=d.id AND t.created_at>now()-interval '24 hours') attempts,
@@ -90,7 +97,7 @@ async def listing(request: Request) -> list[dict[str, Any]]:
 @router.post("/devices/{did}/models")
 async def approve(request: Request, did: str, body: Approval) -> dict[str, str]:
     async with request.app.state.sessions.begin() as s:
-        ws = await owner(s, request)
+        ws = await authorize(s, request, minimum="admin")
         if not await s.scalar(
             text(
                 "SELECT true FROM config.devices WHERE id=:id AND workspace_id=:ws AND NOT revoked FOR UPDATE"
@@ -130,7 +137,7 @@ async def approve(request: Request, did: str, body: Approval) -> dict[str, str]:
 @router.delete("/devices/{did}")
 async def revoke(request: Request, did: str) -> dict[str, bool]:
     async with request.app.state.sessions.begin() as s:
-        ws = await owner(s, request)
+        ws = await authorize(s, request, minimum="admin")
         if not await s.scalar(
             text(
                 """UPDATE config.devices SET revoked=true,token_hash=NULL,pairing_hash=NULL WHERE id=:id AND workspace_id=:ws RETURNING true"""

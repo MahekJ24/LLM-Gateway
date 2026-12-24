@@ -1,5 +1,7 @@
 # Delivery roadmap
 
+[Phase 6.2 workspaces and roles](phases/phase-6.2.md) are available on the phase branch.
+
 Phase 6 begins with [invite-only identity](phases/phase-6.1.md). Follow the [approved 6.1–6.9 checklist](adr/0005-phase-6.md). Each row depends on the preceding phase. Close each phase with test evidence, updated documentation, known limitations and owner approval.
 
 | Phase | Build in order | Evidence for review |

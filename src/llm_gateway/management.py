@@ -14,6 +14,7 @@ from . import registry
 from .contracts import ChatRequest
 from .gateway import complete
 from .routing import Rejected
+from .tenancy import TEMPLATES, Entitlements, authorize, token_hash
 
 router = APIRouter(prefix="/manage", tags=["Workspace"])
 
@@ -81,31 +82,6 @@ async def create_owner(
     return secret
 
 
-def token_hash(request: Request) -> str:
-    headers = request.headers.getlist("authorization")
-    if len(headers) != 1 or not headers[0].startswith("Bearer session_"):
-        raise HTTPException(401)
-    return registry.digest(headers[0][7:])
-
-
-async def owner(s: AsyncSession, request: Request, app_id: str | None = None) -> str:
-    workspace = await s.scalar(
-        text("""SELECT t.workspace_id FROM config.sessions t JOIN config.accounts a ON t.account_id=a.id
-        JOIN config.memberships m ON m.account_id=t.account_id AND m.workspace_id=t.workspace_id
-        WHERE token_hash=:h AND t.expires_at>now() AND a.enabled AND m.role='owner'"""),
-        {"h": token_hash(request)},
-    )
-    if not workspace:
-        raise HTTPException(401)
-    if app_id is not None and not await s.scalar(
-        text("""SELECT 1 FROM config.applications
-        WHERE id=:app AND workspace_id=:ws FOR UPDATE"""),
-        {"app": app_id, "ws": workspace},
-    ):
-        raise HTTPException(404)
-    return str(workspace)
-
-
 @router.post("/logout")
 async def logout(request: Request) -> dict[str, bool]:
     async with request.app.state.sessions.begin() as s:
@@ -129,8 +105,15 @@ async def catalog(s: AsyncSession, workspace: str) -> list[str]:
 @router.get("/me")
 async def me(request: Request) -> dict[str, Any]:
     async with request.app.state.sessions.begin() as s:
-        ws = await owner(s, request)
+        ws = await authorize(s, request, minimum="viewer")
         return {
+            "workspace_id": ws,
+            "role": request.state.actor.role,
+            "account_id": request.state.actor.uid,
+            "template": await s.scalar(
+                text("SELECT template FROM config.workspaces WHERE id=:ws"), {"ws": ws}
+            ),
+            "templates": TEMPLATES,
             "workspace": await s.scalar(
                 text("SELECT name FROM config.workspaces WHERE id=:ws"), {"ws": ws}
             ),
@@ -141,7 +124,7 @@ async def me(request: Request) -> dict[str, Any]:
 @router.get("/apps")
 async def applications(request: Request) -> list[dict[str, Any]]:
     async with request.app.state.sessions.begin() as s:
-        ws = await owner(s, request)
+        ws = await authorize(s, request, minimum="viewer")
         rows = await s.execute(
             text("""SELECT id,name,description,environment,policy,providers,automatic,cross_provider,max_cost_micros,
             ARRAY(SELECT model_id FROM config.app_models WHERE application_id=a.id ORDER BY priority) models
@@ -168,7 +151,12 @@ async def persist_application(
     request: Request, body: Application, app_id: str | None
 ) -> dict[str, str]:
     async with request.app.state.sessions.begin() as s:
-        ws = await owner(s, request, app_id)
+        ws = await authorize(s, request, app_id)
+        if await s.scalar(
+            text("SELECT template='privacy' FROM config.workspaces WHERE id=:ws"),
+            {"ws": ws},
+        ) and (body.policy != "local_only" or body.cross_provider):
+            raise HTTPException(403)
         if set(body.models) - set(await catalog(s, ws)):
             raise HTTPException(403)
         if len(set(body.models)) != len(body.models) or (
@@ -184,6 +172,7 @@ async def persist_application(
         aid = app_id or uuid4().hex
         args = {**body.model_dump(), "app": aid, "ws": ws}
         if app_id is None:
+            await Entitlements.for_request(request).check_apps(s, ws)
             await s.execute(
                 text("""INSERT INTO config.applications(id,workspace_id,name,policy,providers)
                 VALUES(:app,:ws,:name,:policy,:providers)"""),
@@ -238,10 +227,11 @@ async def issue(
         "temporary": temporary,
     }
     async with request.app.state.sessions.begin() as s:
-        await owner(s, request, aid)
+        await authorize(s, request, aid)
+        args["issuer"] = request.state.actor.uid
         kid = await s.scalar(
-            text("""INSERT INTO config.api_keys(key_hash,application_id,label,temporary,expires_at)
-            VALUES (:h,:app,:label,:temporary,CASE WHEN :temporary THEN now()+interval '6 minutes' END) RETURNING public_id"""),
+            text("""INSERT INTO config.api_keys(key_hash,application_id,label,temporary,issued_by,expires_at)
+            VALUES (:h,:app,:label,:temporary,:issuer,CASE WHEN :temporary THEN now()+interval '6 minutes' END) RETURNING public_id"""),
             args,
         )
         await s.execute(
@@ -260,7 +250,7 @@ async def new_key(request: Request, aid: str, body: Label) -> dict[str, str]:
 @router.delete("/apps/{aid}/keys/{kid}")
 async def revoke(request: Request, aid: str, kid: str) -> dict[str, bool]:
     async with request.app.state.sessions.begin() as s:
-        await owner(s, request, aid)
+        await authorize(s, request, aid)
         if not await s.scalar(
             text("""UPDATE config.api_keys SET revoked_at=now()
             WHERE application_id=:app AND public_id::text=:kid AND revoked_at IS NULL AND NOT temporary RETURNING true"""),
@@ -290,7 +280,12 @@ async def overview(request: Request, aid: str) -> dict[str, Any]:
             FROM operational.requests WHERE application_id=:app AND created_at>now()-interval '24 hours' GROUP BY 1""",
     }
     async with request.app.state.sessions.begin() as s:
-        await owner(s, request, aid)
+        await authorize(s, request, aid, minimum="viewer")
+        if request.state.actor.role == "viewer":
+            queries["keys"] = queries["requests"] = "SELECT 1 WHERE false"
+            queries["tokens"] = (
+                "SELECT NULL AS tokens,true AS unknown,NULL AS estimated_usd"
+            )
         return {
             k: [
                 dict(row)

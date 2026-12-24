@@ -14,8 +14,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .contracts import Wire
-from .management import Login, normalize, owner, token_hash
+from .management import Login, normalize
 from .registry import Factory, digest
+from .tenancy import actor, token_hash
 
 router = APIRouter(prefix="/manage", tags=["Identity"])
 hasher = PasswordHasher(time_cost=3, memory_cost=32768, parallelism=1, type=Type.ID)
@@ -269,8 +270,8 @@ async def login(request: Request, body: Login | Credentials) -> dict[str, str]:
             )
         if not await s.scalar(
             text("""INSERT INTO config.sessions(token_hash,account_id,workspace_id)
-        SELECT :token,account_id,min(workspace_id) FROM config.memberships WHERE account_id=:u AND role='owner'
-        GROUP BY account_id HAVING count(*)=1 RETURNING true"""),
+        SELECT :token,account_id,workspace_id FROM config.memberships WHERE account_id=:u AND role IN ('owner','admin','developer','viewer')
+        ORDER BY (role='owner') DESC,workspace_id LIMIT 1 RETURNING true"""),
             {"token": digest(token), "u": uid},
         ):
             raise HTTPException(401)
@@ -280,7 +281,7 @@ async def login(request: Request, body: Login | Credentials) -> dict[str, str]:
 @router.get("/sessions")
 async def sessions(request: Request) -> list[dict[str, Any]]:
     async with request.app.state.sessions.begin() as s:
-        await owner(s, request)
+        await actor(s, request)
         rows = await s.execute(
             text("""SELECT public_id::text id,created_at,expires_at,token_hash=:h AS current
         FROM config.sessions WHERE account_id=(SELECT account_id FROM config.sessions WHERE token_hash=:h)
@@ -293,7 +294,7 @@ async def sessions(request: Request) -> list[dict[str, Any]]:
 @router.delete("/sessions/{sid}")
 async def revoke(request: Request, sid: str) -> dict[str, bool]:
     async with request.app.state.sessions.begin() as s:
-        await owner(s, request)
+        await actor(s, request)
         rows = await s.execute(
             text("""DELETE FROM config.sessions WHERE account_id=(SELECT account_id FROM config.sessions WHERE token_hash=:h)
         AND (public_id::text=:sid OR (:sid='others' AND token_hash<>:h)) RETURNING true"""),
@@ -313,7 +314,7 @@ class Change(Wire):
 async def change(request: Request, body: Change) -> dict[str, bool]:
     factory: Factory = request.app.state.sessions
     async with factory.begin() as s:
-        await owner(s, request)
+        await actor(s, request)
         email = await s.scalar(
             text(
                 "SELECT email FROM config.accounts a JOIN config.sessions t ON t.account_id=a.id WHERE token_hash=:h AND password_hash IS NOT NULL"
@@ -332,7 +333,7 @@ async def change(request: Request, body: Change) -> dict[str, bool]:
         raise
     hashed = await password_hash(request, body.password)
     async with factory.begin() as s:
-        await owner(s, request)
+        await actor(s, request)
         if not await s.scalar(
             text(
                 "UPDATE config.accounts SET password_hash=:pw WHERE email=:e AND password_hash=:old AND enabled RETURNING true"

@@ -16,9 +16,10 @@ from starlette.datastructures import State
 from . import gates, registry
 from .contracts import Wire
 from .gateway import complete, unique_object
-from .management import issue, owner
+from .management import issue
 from .routing import Rejected, check
 from .scoring import Dataset, score
+from .tenancy import authorize
 
 router = APIRouter(prefix="/manage/apps/{aid}", tags=["Evaluation"])
 
@@ -56,7 +57,7 @@ async def save_dataset(
     if len(raw.encode()) > 1048576 or r"\u0000" in raw:
         raise HTTPException(400)
     async with request.app.state.sessions.begin() as s:
-        await owner(s, request, aid)
+        await authorize(s, request, aid)
         args = {"id": uuid4().hex, "app": aid, "name": dataset.name, "data": raw}
         version = await s.scalar(
             text("""INSERT INTO evaluation.datasets(id,application_id,name,version,body)
@@ -70,7 +71,7 @@ async def save_dataset(
 @router.get("/datasets")
 async def datasets(request: Request, aid: str) -> list[dict[str, Any]]:
     async with request.app.state.sessions.begin() as s:
-        await owner(s, request, aid)
+        await authorize(s, request, aid)
         rows = await s.execute(
             text("""SELECT id,name,version,created_at,jsonb_array_length(body->'cases') AS total,
         body->'allowed_providers' AS allowed_providers FROM evaluation.datasets WHERE application_id=:app ORDER BY created_at DESC"""),
@@ -96,7 +97,7 @@ async def export(
     request: Request, aid: str, did: str, format: Literal["json", "jsonl"] = "json"
 ) -> Response:
     async with request.app.state.sessions.begin() as s:
-        await owner(s, request, aid)
+        await authorize(s, request, aid)
         data = await load(s, aid, did)
     raw = data.model_dump_json(by_alias=True, exclude_none=True)
     if format == "jsonl":
@@ -208,7 +209,7 @@ async def start(
     run = uuid4().hex
     try:
         async with state.sessions.begin() as s:
-            await owner(s, request, aid)
+            await authorize(s, request, aid)
             data = await load(s, aid, body.dataset_id)
             grant = await registry.authenticate(s, key)
             if not grant:
@@ -260,7 +261,7 @@ FROM evaluation.runs r JOIN evaluation.datasets d ON r.dataset_id=d.id WHERE d.a
 @router.get("/runs")
 async def history(request: Request, aid: str) -> list[dict[str, Any]]:
     async with request.app.state.sessions.begin() as s:
-        await owner(s, request, aid)
+        await authorize(s, request, aid)
         rows = await s.execute(
             text(HISTORY + " ORDER BY r.created_at DESC LIMIT 100"), {"app": aid}
         )
@@ -312,7 +313,7 @@ def summarize(model: str, items: list[dict[str, Any]]) -> dict[str, Any]:
 @router.get("/runs/{run}")
 async def report(request: Request, aid: str, run: str) -> dict[str, Any]:
     async with request.app.state.sessions.begin() as s:
-        await owner(s, request, aid)
+        await authorize(s, request, aid)
         row = await evidence(s, aid, run)
         items = row["results"]
     return {
@@ -347,7 +348,7 @@ async def evidence(s: AsyncSession, aid: str, run: str) -> dict[str, Any]:
 @router.put("/baseline")
 async def pin(request: Request, aid: str, body: Pin) -> dict[str, Any]:
     async with request.app.state.sessions.begin() as s:
-        await owner(s, request, aid)
+        await authorize(s, request, aid, minimum="admin")
         raw = await evidence(s, aid, body.baseline_id)
         try:
             baseline = gates.validated(raw)
@@ -370,7 +371,7 @@ async def pin(request: Request, aid: str, body: Pin) -> dict[str, Any]:
 @router.get("/baselines")
 async def baselines(request: Request, aid: str) -> list[dict[str, Any]]:
     async with request.app.state.sessions.begin() as s:
-        await owner(s, request, aid)
+        await authorize(s, request, aid)
         rows = await s.execute(
             text("""SELECT b.dataset_id,b.run_id,b.models,b.policy FROM evaluation.baselines b
         JOIN evaluation.datasets d ON d.id=b.dataset_id WHERE d.application_id=:aid"""),

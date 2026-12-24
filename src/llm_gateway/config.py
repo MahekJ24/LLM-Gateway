@@ -25,6 +25,8 @@ class Settings(BaseModel):
             raise ValueError("Ollama requires an HTTP loopback address and port")
         return "http://127.0.0.1:" + match[1]
 
+    max_owned_workspaces: int | None = Field(default=None, ge=1)
+    max_workspace_apps: int | None = Field(default=None, ge=1)
     max_retries: int = Field(default=0, ge=0, le=3)
     attempt_timeout: float = Field(default=90, gt=0, le=300, allow_inf_nan=False)
     request_timeout: float = Field(default=90, gt=0, le=300, allow_inf_nan=False)
@@ -55,5 +57,9 @@ class Settings(BaseModel):
                 key: os.environ[key.upper()]
                 for key in cls.model_fields
                 if key.upper() in os.environ
+                and not (
+                    key in {"max_owned_workspaces", "max_workspace_apps"}
+                    and os.environ[key.upper()] == ""
+                )
             }
         )

@@ -36,14 +36,18 @@
     dialog.onclose = () => {
       problem.hidden = true
       $('#pairCode').textContent=''
+      $('#teamCode').textContent=''
       $('#keyValue').textContent = ''
       if(dialog.id==='loginBox') {$('#loginForm').reset(); identityMode()}
     }
   }
   async function api(url,method='GET',body,raw=false) {
+    const stamp=context
     const headers = {'Content-Type':'application/json'}
+    if (session && me) headers['X-Workspace-ID']=me.workspace_id
     if (session) headers.Authorization = 'Bearer ' + session
     const r = await fetch('/manage'+url,{method,headers,body:raw?body:JSON.stringify(body),cache:'no-store',redirect:'error'})
+    if(stamp!==context)throw Error('Workspace changed. Refresh this view.')
     if (r.status === 401 && session) { location.reload(); throw Error('Session expired') }
     if (!r.ok && ['/register','/reset','/enroll','/login','/password'].includes(url)) {
       if(r.status===429) throw Error('Too many attempts. Try again in five minutes.')
@@ -51,6 +55,8 @@
       if(url==='/password') throw Error('Check your current password and choose a valid new password.')
       throw Error('Check the code or owner secret and password length. Ask your operator if the code has expired.')
     }
+    if(!r.ok && url.startsWith('/invitations'))throw Error('Check the email, invitation code and your permissions. Existing members cannot join twice.')
+    if(!r.ok && r.status===409 && ['/workspaces','/apps'].includes(url))throw Error('Check the workspace selection, resource limits and application name.')
     if (!r.ok && r.status===409 && url.endsWith('/runs')) throw Error('A benchmark is already running for this application.')
     if (!r.ok && [400,422].includes(r.status) && url.endsWith('/datasets')) throw Error('Invalid dataset. Check case IDs, evaluators and file format.')
     if (!r.ok) throw Error(({
@@ -127,6 +133,91 @@
     await reload()
     go(active?'overview':'apps')
   })
+  const manager=()=>['owner','admin'].includes(me?.role)
+  const readonly=()=>me?.role==='viewer'
+  let context=0
+  async function changeWorkspace(id){
+    if(id===me.workspace_id)return
+    const prior=me.workspace_id
+    try{
+      await api('/workspaces/'+id+'/switch','POST')
+    }catch(e){$('#workspaceSelect').value=prior;throw e}
+    context++
+    revision++
+    evalRevision++
+    active=editing=me=null
+    apps=[]
+    clearData()
+    for(const el of all('dialog'))el.close()
+    for(const el of all('form'))el.reset()
+    for(const id of ['appList','deviceList','evalReport','evalHistory','evalModels','members','pending','choices','dataset','playModel','keyValue','pairCode','teamCode','workspace','current']) $('#'+id).replaceChildren()
+    try{
+      await reload()
+      go('workspaces')
+    }catch{location.reload()}
+  }
+  $('#workspaceSelect').onchange=()=>task($('#workspaceSelect'),()=>changeWorkspace($('#workspaceSelect').value))
+  submit('#createWorkspace', async()=>{
+    const r=await api('/workspaces','POST',{name:$('#newWorkspace').value,template:$('#template').value})
+    await changeWorkspace(r.id)
+  })
+  submit('#joinTeam',async()=>{
+    const result=await api('/invitations/accept','POST',{code:$('#joinCode').value.trim()})
+    $('#joinCode').value=''
+    await changeWorkspace(result.id)
+  })
+  submit('#inviteMember',async()=>{
+    const result=await api('/invitations','POST',{email:$('#inviteEmail').value,role:$('#inviteRole').value})
+    $('#inviteMember').reset()
+    $('#teamCode').textContent=result.code
+    $('#teamBox').showModal()
+    await team()
+  })
+  function roleOptions(){
+    return ['viewer','developer',...(me.role==='owner'?['admin']:[])].map(r=>new Option(r,r))
+  }
+  async function team(){
+    $('#teamManagement').hidden=!manager()
+    $('#members').replaceChildren()
+    $('#pending').replaceChildren()
+    $('#workspaceSummary').textContent=me.workspace+' · '+me.role+' · '+me.template+' template'
+    if(!manager())return
+    $('#inviteRole').replaceChildren(...roleOptions())
+    const data=await api('/members')
+    $('#members').replaceChildren()
+    $('#pending').replaceChildren()
+    const warning='Reducing access revokes this member’s keys, devices and pending invitations in this workspace.'
+    for(const m of data.members){
+      const row=make('div',null,'row')
+      row.append(make('div',m.email))
+      if(m.role==='owner'||m.id===me.account_id||m.role==='admin'&&me.role!=='owner')row.append(make('small',m.role))
+      else{
+        const roles=make('select')
+        roles.setAttribute('aria-label','Role for '+m.email)
+        roles.replaceChildren(...roleOptions())
+        roles.value=m.role
+        row.append(roles,action('Save',async()=>{
+          if(roles.value===m.role||!confirm('Change role to '+roles.value+'? '+warning))return
+          await api('/members/'+m.id,'PUT',{role:roles.value})
+          await reload()
+        }),action('Remove',async()=>{
+          if(!confirm('Remove '+m.email+'? '+warning))return
+          await api('/members/'+m.id,'DELETE')
+          await reload()
+        }))
+      }
+      $('#members').append(row)
+    }
+    for(const i of data.pending){
+      const row=make('div',null,'row')
+      row.append(make('div',i.email+' · '+i.role),make('small','Expires '+new Date(i.expires_at).toLocaleString()))
+      if(i.role!=='admin'||me.role==='owner')row.append(action('Cancel',async()=>{
+        await api('/invitations/'+i.id,'DELETE')
+        await team()
+      }))
+      $('#pending').append(row)
+    }
+  }
   function clearData() {
     $('#answer').textContent = $('#prompt').value = ''
     $('tbody').replaceChildren()
@@ -140,18 +231,24 @@
   }
   async function reload(preferred=active?.id) {
     const ticket = ++revision
-    const [profile, list] = await Promise.all([api('/me'),api('/apps')])
+    const [profile,list,spaces]=await Promise.all([api('/me'),api('/apps'),api('/workspaces')])
     if (ticket !== revision) return
     me = profile
     apps = list
-    $('#workspace').textContent = me.workspace
+    $('#workspaceBar').hidden=false
+    $('#workspaceSelect').replaceChildren(...spaces.map(w=>new Option(w.name+' · '+w.role,w.id)))
+    $('#workspaceSelect').value=me.workspace_id
+    $('#workspace').textContent = me.workspace+' · '+me.role
+    for(const page of ['play','keys','requests','evals']) $('nav a[href="#'+page+'"]').hidden=readonly()
+    $('nav a[href="#devices"]').hidden=!manager()
     $('#current').replaceChildren(...apps.map(a => new Option(a.name,a.id)))
     $('#appList').replaceChildren()
     if (!apps.length) $('#appList').append(make('p','Create an application to configure routing and issue a gateway key.'))
     for (const a of apps) {
       const row = make('div',null,'row'), info = make('div')
       info.append(make('h2',a.name),make('p',a.description),make('small',[a.environment,a.policy,a.models.join(' → ')].join(' · ')))
-      row.append(info,action('Open',async () => {await select(a);go('overview')}),action('Edit',() => editor(a)))
+      row.append(info,action('Open',async () => {await select(a);go('overview')}))
+      if(!readonly())row.append(action('Edit',()=>editor(a)))
       $('#appList').append(row)
     }
     await select(apps.find(a => a.id===preferred) || apps[0])
@@ -221,9 +318,10 @@
     $('#appForm').reset()
     $('#appName').value=a?.name||''
     $('#description').value=a?.description||''
-    $('#environment').value=a?.environment||'development'
+    $('#environment').value=a?.environment||(me.template==='production'?'production':'development')
     $('#policy').value=a?.policy||'local_only'
-    $('#auto').checked=a?.automatic??true
+    $('#auto').checked=a?.automatic??me.templates[me.template]
+    $('#policy').disabled=$('#cross').disabled=me.template==='privacy'
     $('#cross').checked=a?.cross_provider??false
     $('#cap').value=a?.max_cost_micros??''
     $('#choices').replaceChildren()
@@ -337,7 +435,7 @@
       }
       panel.append(action('Download verdict',()=>download(new Blob([JSON.stringify(gate,null,2)],{type:'application/json'}),'gate.json')))
     }
-    if(r.status==='completed'){
+    if(r.status==='completed' && manager()){
       const isPinned=pinned?.run_id===r.id
       const info=make('p',isPinned?'This run is the active baseline.':pinned?'Active baseline · '+pinned.run_id.slice(0,8):'Pin a reference for future runs on this version and model set.')
       panel.append(info)
@@ -486,6 +584,16 @@
     location.reload()
   })
   window.showWorkspace = view => {
+    if(session&&me&&((readonly()&&['play','keys','requests','evals'].includes(view))||(!manager()&&view==='devices'))){
+      go('overview')
+      return
+    }
+    if(session&&readonly())$('.table').hidden=true
+    if(view==='workspaces'){
+      $('#subtitle').textContent='Membership and access'
+      $('#teamPanel').hidden=!me
+      if(me)team().catch(()=>message('Unable to load members. Refresh to check permissions.'))
+    }
     $('#changePassword').reset()
     $('#accountSecurity').hidden=!session
     if(view==='settings' && session)sessions().catch(()=>message('Could not load sessions.'))
@@ -506,7 +614,7 @@
       if (session) task($('#reloadDevices'),devices)
     }
     const cta=$('#newKey')
-    const protectedPage=['apps','play','keys','devices','evals'].includes(view)
+    const protectedPage=['apps','play','keys','devices','evals','workspaces'].includes(view)
     if (!session) {
       if (protectedPage) $('#subtitle').textContent='Sign in to manage your workspace'
       if (view==='apps') $('#appList').textContent='Register your application, choose models and set its routing policy.'
@@ -520,7 +628,7 @@
       $('#subtitle').textContent=view==='apps'?me?.workspace||'Workspace':active?active.name+' · '+(view==='requests'?'Latest 50 requests':view==='overview'?'Last 24 hours':active.environment):'Create an application to get started'
     }
     $('#playForm').hidden=!active
-    cta.hidden=!['overview','apps','keys','play'].includes(view) || (view==='play' && !!active)
+    cta.hidden=readonly()||!['overview','apps','keys','play'].includes(view) || (view==='play' && !!active)
     const create=view==='apps'||!active
     cta.textContent=create?'Create application':'New API key'
     cta.onclick=create?()=>editor():newKey

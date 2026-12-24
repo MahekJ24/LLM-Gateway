@@ -11,6 +11,7 @@
 <body>
 <aside>
   <a class="brand" href="#overview">LLM Gateway</a>
+  <label id="workspaceBar" hidden>Workspace<select id="workspaceSelect"></select></label>
   <nav aria-label="Console">
     <a href="#overview" aria-current="page">Overview</a>
     <a href="#apps">Applications</a>
@@ -20,6 +21,7 @@
     <a href="#devices">Devices</a>
     <a href="#evals">Evals</a>
     <a href="#keys">API keys</a>
+    <a href="#workspaces">Workspaces</a>
     <a href="#settings">Settings</a>
     <a href="#services">Services</a>
   </nav>
@@ -32,6 +34,40 @@
     <div><h1>Overview</h1><p id="subtitle">Sample data · last 24 hours</p></div>
     <button id="newKey">New API key</button>
   </header>
+  <article data-view="workspaces" hidden>
+    <h2 id="workspaceSummary">Sign in to manage workspaces</h2>
+    <div id="teamPanel" hidden>
+      <div class="bench">
+        <section><form id="createWorkspace">
+          <h2>Create a workspace</h2>
+          <label>Name<input id="newWorkspace" maxlength="80" required placeholder="Research lab"></label>
+          <label>Template<select id="template">
+            <option value="personal">Personal</option><option value="research">Research</option>
+            <option value="development">Development</option><option value="production">Production</option>
+            <option value="privacy">Privacy</option>
+          </select></label>
+          <p>New workspaces start with mock/echo. Privacy enforces local inference and disables cross-provider fallback.</p>
+          <button>Create and switch</button>
+        </form></section>
+        <section><form id="joinTeam">
+          <h2>Join a workspace</h2>
+          <label>Invitation code<input type="password" id="joinCode" autocomplete="off" required></label>
+          <p>Use the account matching the invited email. Codes expire after 24 hours.</p>
+          <button>Join and switch</button>
+        </form></section>
+      </div>
+      <section id="teamManagement" hidden>
+        <h2>Members</h2><div id="members"></div>
+        <h2>Invite a teammate</h2>
+        <form id="inviteMember">
+          <label>Email<input type="email" id="inviteEmail" required></label>
+          <label>Access<select id="inviteRole"></select></label>
+          <button>Generate invitation</button>
+        </form>
+        <div id="pending"></div>
+      </section>
+    </div>
+  </article>
   <article data-view="devices" hidden>
     <h2>Connected devices</h2>
     <p>Run Ollama on your own machine. The gateway reads prompts and responses in transit. Device-only data residency is unavailable.</p>
@@ -154,6 +190,10 @@
     </div></article>
   </section>
 </main>
+<dialog id="teamBox" aria-label="Invitation code">
+  <h2>Workspace invitation</h2><p>Share privately with the invited account holder. This code is shown once. No email is sent.</p>
+  <code id="teamCode"></code>
+</dialog>
 <dialog id="pairBox" aria-label="Pair a device">
   <h2>Pair your device</h2>
   <p>Paste this single-use code into the connector login prompt within five minutes. Keep it private.</p>
