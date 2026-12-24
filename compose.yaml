@@ -29,6 +29,7 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://gateway:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db/gateway
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      CREDENTIAL_MASTER_KEY: ${CREDENTIAL_MASTER_KEY:-}
       MAX_OWNED_WORKSPACES: ${MAX_OWNED_WORKSPACES:-}
       MAX_WORKSPACE_APPS: ${MAX_WORKSPACE_APPS:-}
       MAX_RETRIES: ${MAX_RETRIES:-0}

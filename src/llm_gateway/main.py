@@ -26,7 +26,16 @@ from prometheus_client import (
 )
 from starlette.exceptions import HTTPException
 
-from . import accounting, db, devices, evaluation, identity, management, workspaces
+from . import (
+    accounting,
+    credentials,
+    db,
+    devices,
+    evaluation,
+    identity,
+    management,
+    workspaces,
+)
 from .config import Settings
 from .contracts import ChatRequest, ChatResponse, ErrorResponse
 from .gateway import complete, unique_object
@@ -102,7 +111,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="LLM Gateway",
-        description="Phase 6.2 · Workspaces and access control",
+        description="Phase 6.3 · Workspace provider credentials",
         version="0.1.0",
         lifespan=lifespan,
     )
@@ -110,6 +119,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(management.router)
     app.include_router(identity.router)
     app.include_router(workspaces.router)
+    app.include_router(credentials.router)
     app.include_router(devices.router)
     app.include_router(evaluation.router)
     app.state.links = {}

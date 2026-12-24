@@ -583,7 +583,35 @@
     $('#changePassword').reset()
     location.reload()
   })
+  const geminiPath='/credentials/gemini'
+  let credentialRevision=0
+  async function credentialStatus(){
+    const ticket=++credentialRevision
+    const data=await api(geminiPath)
+    if(ticket!==credentialRevision)return
+    $('#geminiSource').textContent='Source · '+data.source+' · version '+data.version+
+      (data.storage_enabled?'':' · Ask the operator to enable encrypted storage.')
+    $('#geminiForm').hidden=!data.storage_enabled
+    $('#disableGemini').hidden=data.source==='disabled'&&data.version>0
+    $('#geminiPanel').hidden=false
+  }
+  submit('#geminiForm',async()=>{
+    const key=$('#geminiKey').value
+    $('#geminiKey').value=''
+    await api(geminiPath,'PUT',{key})
+    await credentialStatus()
+  })
+  $('#disableGemini').onclick=()=>task($('#disableGemini'),async()=>{
+    if(!confirm('Remove the saved key and block use of the shared Gemini key in this workspace?'))return
+    await api(geminiPath,'DELETE')
+    await credentialStatus()
+  })
   window.showWorkspace = view => {
+    credentialRevision++
+    $('#geminiPanel').hidden=true
+    $('#geminiKey').value=''
+    if(view==='providers'&&session&&manager())credentialStatus().catch(()=>message('Unable to check credential settings.'))
+
     if(session&&me&&((readonly()&&['play','keys','requests','evals'].includes(view))||(!manager()&&view==='devices'))){
       go('overview')
       return

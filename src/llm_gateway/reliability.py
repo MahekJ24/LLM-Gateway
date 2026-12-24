@@ -3,6 +3,7 @@
 import logging
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
+from functools import lru_cache
 
 log = logging.getLogger(__name__)
 
@@ -61,3 +62,9 @@ class Circuit:
         self.failures = 0
         self.until = 0
         self.probing = False
+
+
+@lru_cache(maxsize=2048)
+def workspace_circuit(workspace: str, version: int) -> Circuit:
+    """Independent, bounded worker-local cooldowns without secret metric labels."""
+    return Circuit(provider="gemini")

@@ -97,6 +97,16 @@
     <article><span>Error rate</span><strong>0.8%</strong><span>−0.3 pt vs yesterday</span></article>
     <article><span>Tokens / 24h</span><strong>12.4 M</strong><span>+4.1% vs yesterday</span></article>
   </section>
+  <article id="geminiPanel" hidden>
+    <h2>Gemini credential</h2>
+    <p id="geminiSource" aria-live="polite"></p>
+    <p>All authorized applications in this workspace can use this key. The gateway decrypts it for Gemini requests. Saving a key does not grant model access.</p>
+    <form id="geminiForm" autocomplete="off" hidden>
+      <label>New Gemini API key<input id="geminiKey" type="password" required maxlength="512" autocomplete="new-password" spellcheck="false"></label>
+      <button id="saveGemini">Save or replace key</button>
+    </form>
+    <button class="quiet" id="disableGemini" type="button">Disable Gemini for this workspace</button>
+  </article>
   <section data-view="overview providers" class="middle">
     <article data-view="overview" class="chart">
       <h2>Requests over time</h2>

@@ -10,7 +10,7 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import accounting, providers, registry
+from . import accounting, credentials, providers, registry
 from .config import Settings
 from .contracts import ChatRequest, ChatResponse, JsonOutput, StringProperty
 from .hub import Link
@@ -189,7 +189,12 @@ async def complete(
                     denial = "revalidation_failed"
                 elif time.monotonic() >= deadline:
                     denial = "deadline_exceeded"
-                elif not circuit.acquire(time.monotonic()):
+                attempt_settings = settings
+                if not denial and model.provider == "gemini":
+                    attempt_settings, circuit = await credentials.for_attempt(
+                        session, grant.app, settings, circuit
+                    )
+                if not denial and not circuit.acquire(time.monotonic()):
                     denial = "circuit_open"
                 if denial:
                     skip = denial == "circuit_open" and bool(queue)
@@ -276,7 +281,7 @@ async def complete(
                     result = await link.run(model.device_model, req, recheck)
                 else:
                     result = await providers.generate(
-                        model.provider, model.native, req, client, settings
+                        model.provider, model.native, req, client, attempt_settings
                     )
             if not valid_output(req, result.content):
                 error = Rejected(502, "output_schema_mismatch")

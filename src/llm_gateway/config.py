@@ -10,6 +10,21 @@ class Settings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
     database_url: SecretStr
     gemini_api_key: SecretStr | None = None
+    credential_master_key: SecretStr | None = None
+
+    @field_validator("credential_master_key")
+    @classmethod
+    def validate_master(cls, value: SecretStr | None) -> SecretStr | None:
+        import base64
+
+        if value is not None:
+            raw = base64.b64decode(
+                value.get_secret_value(), altchars=b"-_", validate=True
+            )
+            if len(raw) != 32:
+                raise ValueError("Expected a base64-encoded 32-byte key")
+        return value
+
     gemini_use_env_proxy: bool = False
     ollama_url: str = "http://127.0.0.1:11434"
 
@@ -58,7 +73,12 @@ class Settings(BaseModel):
                 for key in cls.model_fields
                 if key.upper() in os.environ
                 and not (
-                    key in {"max_owned_workspaces", "max_workspace_apps"}
+                    key
+                    in {
+                        "max_owned_workspaces",
+                        "max_workspace_apps",
+                        "credential_master_key",
+                    }
                     and os.environ[key.upper()] == ""
                 )
             }
