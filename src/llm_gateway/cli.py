@@ -6,13 +6,18 @@ import json
 import sys
 from decimal import Decimal
 
-from . import accounting, db, maintenance, management, registry
+from . import accounting, db, identity, maintenance, management, registry
 from .config import Settings
 
 
 async def main() -> None:
     parser = argparse.ArgumentParser()
     subs = parser.add_subparsers(dest="command", required=True)
+    for operation in ("invite", "recover", "disable-account", "enable-account"):
+        identity_command = subs.add_parser(operation)
+        identity_command.add_argument("email")
+        if operation == "invite":
+            identity_command.add_argument("workspace")
     owner = subs.add_parser("owner")
     owner.add_argument("email")
     owner.add_argument("workspace")
@@ -60,7 +65,17 @@ async def main() -> None:
     engine = db.create_engine(Settings.from_env())
     factory = db.session_factory(engine)
     try:
-        if args.command in ("enable", "disable"):
+        if args.command == "invite":
+            print(
+                await identity.issue_code(factory, args.email, "invite", args.workspace)
+            )
+        elif args.command == "recover":
+            print(await identity.issue_code(factory, args.email, "reset"))
+        elif args.command in ("disable-account", "enable-account"):
+            await identity.set_enabled(
+                factory, args.email, args.command == "enable-account"
+            )
+        elif args.command in ("enable", "disable"):
             await registry.set_enabled(
                 factory, args.kind, args.identifier, args.command == "enable"
             )

@@ -1,5 +1,7 @@
 # Phase 3.5 · Owner console
 
+For new installations use the [Phase 6.1 invitation flow](phase-6.1.md). This historical guide describes legacy owner provisioning.
+
 Follow the [Compose startup instructions](../../README.md#start-locally). The migration upgrades existing deployments to 0007_workspace. Back up PostgreSQL before upgrading. Existing CLI applications and their history remain unassigned. Matching an old name never grants access.
 
 ## First sign-in

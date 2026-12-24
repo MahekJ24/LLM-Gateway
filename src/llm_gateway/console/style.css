@@ -136,3 +136,4 @@ dialog form{min-width:0;grid-template-columns:minmax(0,1fr)}
 .gateFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:14px;margin:16px 0}
 .gate .approved{color:var(--accent)}
 #evalReport .gate .problem{color:var(--error)}
+#accountSecurity{margin-bottom:26px;border-bottom:1px solid var(--border);padding-bottom:20px}#accountSecurity details{margin-top:16px}#changePassword{margin-top:15px;max-width:420px}#loginHelp{color:var(--muted)}#loginForm code{white-space:normal;overflow-wrap:anywhere}

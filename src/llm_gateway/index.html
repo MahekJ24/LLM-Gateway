@@ -124,6 +124,19 @@
     <h2>Gateway keys</h2><div id="keyList">Sign in to issue and revoke application keys.</div>
   </article>
   <article data-view="settings" hidden>
+    <section id="accountSecurity" hidden>
+      <h2>Active sessions</h2>
+      <p>Sessions expire after one hour. Sign out on any device you no longer use.</p>
+      <div id="sessionList"></div>
+      <button class="quiet" id="revokeOthers">Sign out other sessions</button>
+      <details><summary>Change password</summary>
+        <form id="changePassword">
+          <label>Current password<input type="password" id="oldPassword" required autocomplete="current-password"></label>
+          <label>New password · 15–256 characters<input type="password" id="newPassword" minlength="15" maxlength="256" required autocomplete="new-password"></label>
+          <button>Update and sign out everywhere</button>
+        </form>
+      </details>
+    </section>
     <h2>Console theme</h2>
     <div class="themes"><button data-theme="mint">Mint</button><button data-theme="indigo">Indigo</button><button data-theme="amber">Amber</button></div>
   </article>
@@ -147,13 +160,24 @@
   <code id="pairCode"></code>
   <p>Start the connector, select local models and refresh the device list. Approve each model here before assigning it to an application.</p>
 </dialog>
-<dialog id="loginBox" aria-label="Owner sign in">
+<dialog id="loginBox" aria-label="Workspace access">
   <form id="loginForm">
-    <h2>Sign in to your workspace</h2>
-    <label>Owner secret<input type="password" id="secret" required autocomplete="off"></label>
-    <p>Use the owner secret from your deployment operator. Provider keys and application keys cannot sign in.</p>
-    <details><summary>Self-hosted setup</summary><code>docker compose exec -T api python -m llm_gateway.cli owner you@example.com "My workspace"</code></details>
-    <button>Sign in</button>
+    <h2>Workspace access</h2>
+    <label>Choose a method<select id="identityMode">
+      <option value="login">Email and password</option>
+      <option value="register">Accept invitation</option>
+      <option value="reset">Reset password</option>
+      <option value="enroll">Set a password with an owner secret</option>
+      <option value="legacy">Sign in with an owner secret</option>
+    </select></label>
+    <p id="loginHelp"></p>
+    <label>Email<input type="email" id="loginEmail" required autocomplete="username"></label>
+    <label hidden>Owner secret<input type="password" id="secret" autocomplete="off"></label>
+    <label hidden>Single-use code<input type="password" id="identityCode" autocomplete="one-time-code"></label>
+    <label>Password<input type="password" id="password" required maxlength="256" autocomplete="current-password"></label>
+    <button id="loginSubmit">Sign in</button>
+    <button type="button" id="forgot" class="quiet">Forgot password?</button>
+    <details><summary>Self-hosted setup</summary><p>Run this on your gateway host and select Accept invitation above.</p><code>docker compose exec -T api python -m llm_gateway.cli invite you@example.com "My workspace"</code></details>
   </form>
 </dialog>
 <dialog id="appBox" aria-label="Application settings">

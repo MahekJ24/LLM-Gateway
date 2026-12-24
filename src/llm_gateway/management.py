@@ -1,5 +1,6 @@
 """Owner control plane. Console sessions and inference keys are separate."""
 
+import re
 import secrets
 from typing import Any, Literal
 from uuid import uuid4
@@ -40,6 +41,15 @@ class Application(Label):
     max_cost_micros: int | None = Field(default=None, ge=0, le=10**15)
 
 
+def normalize(email: str) -> str:
+    address = email.strip().lower()
+    if len(address) > 254 or not re.fullmatch(
+        r"[^\s@\x00-\x1f]+@[^\s@\x00-\x1f]+", address
+    ):
+        raise ValueError("Invalid email")
+    return address
+
+
 async def create_owner(
     factory: registry.Factory,
     email: str,
@@ -52,7 +62,7 @@ async def create_owner(
     args = {
         "user": uuid4().hex,
         "ws": uuid4().hex,
-        "email": email.strip().lower(),
+        "email": normalize(email),
         "name": workspace.strip(),
         "hash": registry.digest(secret),
     }
@@ -94,24 +104,6 @@ async def owner(s: AsyncSession, request: Request, app_id: str | None = None) ->
     ):
         raise HTTPException(404)
     return str(workspace)
-
-
-@router.post("/login")
-async def login(request: Request, body: Login) -> dict[str, str]:
-    token = "session_" + secrets.token_urlsafe(32)
-    async with request.app.state.sessions.begin() as s:
-        found = await s.scalar(
-            text("""INSERT INTO config.sessions(token_hash,account_id,workspace_id)
-            SELECT :token,a.id,m.workspace_id FROM config.accounts a JOIN config.memberships m ON m.account_id=a.id
-            WHERE a.login_hash=:h AND a.enabled AND m.role='owner' AND (SELECT count(*) FROM config.memberships z WHERE z.account_id=a.id AND z.role='owner')=1 RETURNING true"""),
-            {
-                "token": registry.digest(token),
-                "h": registry.digest(body.secret.get_secret_value()),
-            },
-        )
-        if not found:
-            raise HTTPException(401)
-    return {"token": token}
 
 
 @router.post("/logout")

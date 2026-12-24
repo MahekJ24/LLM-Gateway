@@ -37,7 +37,7 @@
       problem.hidden = true
       $('#pairCode').textContent=''
       $('#keyValue').textContent = ''
-      $('#secret').value = ''
+      if(dialog.id==='loginBox') {$('#loginForm').reset(); identityMode()}
     }
   }
   async function api(url,method='GET',body,raw=false) {
@@ -45,6 +45,12 @@
     if (session) headers.Authorization = 'Bearer ' + session
     const r = await fetch('/manage'+url,{method,headers,body:raw?body:JSON.stringify(body),cache:'no-store',redirect:'error'})
     if (r.status === 401 && session) { location.reload(); throw Error('Session expired') }
+    if (!r.ok && ['/register','/reset','/enroll','/login','/password'].includes(url)) {
+      if(r.status===429) throw Error('Too many attempts. Try again in five minutes.')
+      if(url==='/login') throw Error('Unable to sign in. Check your credentials.')
+      if(url==='/password') throw Error('Check your current password and choose a valid new password.')
+      throw Error('Check the code or owner secret and password length. Ask your operator if the code has expired.')
+    }
     if (!r.ok && r.status===409 && url.endsWith('/runs')) throw Error('A benchmark is already running for this application.')
     if (!r.ok && [400,422].includes(r.status) && url.endsWith('/datasets')) throw Error('Invalid dataset. Check case IDs, evaluators and file format.')
     if (!r.ok) throw Error(({
@@ -66,7 +72,32 @@
     if (location.hash === '#'+view) navigate()
     else location.hash = view
   }
-  const signin = () => $('#loginBox').showModal()
+  const modes={
+    login:['Sign in','Use your workspace account. Registration requires an invitation.'],
+    register:['Create account','Enter your invited email, invitation code and a password of 15–256 characters.'],
+    reset:['Reset password','Ask your deployment operator for a recovery code. It expires in 15 minutes. Choose a password of 15–256 characters. All sessions will end.'],
+    enroll:['Set password','Use your original owner secret and a new password of 15–256 characters. This retires the secret and signs out all sessions.'],
+    legacy:['Sign in','Use the original secret from your operator. To migrate, choose Set a password above.']
+  }
+  function identityMode(){
+    const mode=$('#identityMode').value
+    const fields={loginEmail:['login','register','reset'],secret:['legacy','enroll'],password:['login','register','reset','enroll'],identityCode:['register','reset']}
+    for(const [id,methods] of Object.entries(fields)){
+      const input=$('#'+id)
+      input.required=methods.includes(mode)
+      input.disabled=input.parentElement.hidden=!input.required
+      if(id!=='loginEmail')input.value=''
+    }
+    $('#password').minLength=mode==='login'?1:15
+    $('#password').autocomplete=mode==='login'?'current-password':'new-password'
+    $('#forgot').hidden=mode!=='login'
+    $('#loginSubmit').textContent=modes[mode][0]
+    $('#loginHelp').textContent=modes[mode][1]
+    message('')
+  }
+  $('#identityMode').onchange=identityMode
+  $('#forgot').onclick=()=>{$('#identityMode').value='reset';identityMode()}
+  const signin = () => {identityMode();$('#loginBox').showModal()}
   $('#authButton').onclick = () => {
     if (!session) return signin()
     task($('#authButton'), async () => {
@@ -75,7 +106,18 @@
     })
   }
   submit('#loginForm',async () => {
-    const {token} = await api('/login','POST',{secret:$('#secret').value.trim()})
+    const mode=$('#identityMode').value
+    const email=$('#loginEmail').value.trim(),password=$('#password').value,secret=$('#secret').value.trim()
+    if(!['login','legacy'].includes(mode)){
+      const result=await api('/'+mode,'POST',mode==='enroll'?{secret,password}:{email,password,code:$('#identityCode').value.trim()})
+      $('#loginEmail').value=result.email||email
+      $('#identityMode').value='login'
+      identityMode()
+      $('#loginHelp').textContent='Password saved. Sign in to continue.'
+      $('#password').focus()
+      return
+    }
+    const {token}=await api('/login','POST',mode==='legacy'?{secret}:{email,password})
     session = token
     $('#loginBox').close()
     setTimeout(() => location.reload(),3600000)
@@ -425,7 +467,28 @@
     report.append(details,action('Download report',()=>download(new Blob([JSON.stringify(r,null,2)],{type:'application/json'}),'benchmark.json')))
     if(r.status==='running') setTimeout(()=>{if(current()) evaluations(id,select.value).catch(()=>message('Refresh to check the run.'))},1500)
   }
+  async function sessions(){
+    const rows=await api('/sessions')
+    const list=$('#sessionList')
+    list.replaceChildren()
+    for(const s of rows){
+      const row=make('div',null,'row')
+      row.append(make('div',(s.current?'This session':'Session '+s.id.slice(0,8))+' · expires '+new Date(s.expires_at).toLocaleString()))
+      if(!s.current)row.append(action('Sign out',async()=>{await api('/sessions/'+s.id,'DELETE');await sessions()}))
+      list.append(row)
+    }
+    $('#revokeOthers').hidden=rows.length<2
+  }
+  $('#revokeOthers').onclick=()=>task($('#revokeOthers'),async()=>{await api('/sessions/others','DELETE');await sessions()})
+  submit('#changePassword',async()=>{
+    await api('/password','POST',{current:$('#oldPassword').value,password:$('#newPassword').value})
+    $('#changePassword').reset()
+    location.reload()
+  })
   window.showWorkspace = view => {
+    $('#changePassword').reset()
+    $('#accountSecurity').hidden=!session
+    if(view==='settings' && session)sessions().catch(()=>message('Could not load sessions.'))
     evalRevision++
     $('#evalFile').value=''
     if (view==='evals') {

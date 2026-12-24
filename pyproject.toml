@@ -12,6 +12,7 @@ dependencies = [
   "prometheus-client>=0.21,<1",
   "httpx>=0.28,<1",
   "websockets>=15,<17",
+  "argon2-cffi>=25,<26",
 ]
 
 [dependency-groups]

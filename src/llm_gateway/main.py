@@ -11,6 +11,7 @@ from typing import Annotated, Any
 from uuid import uuid4
 
 import httpx
+from anyio import CapacityLimiter
 from fastapi import FastAPI, Request, Response, Security
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -25,7 +26,7 @@ from prometheus_client import (
 )
 from starlette.exceptions import HTTPException
 
-from . import accounting, db, devices, evaluation, management
+from . import accounting, db, devices, evaluation, identity, management
 from .config import Settings
 from .contracts import ChatRequest, ChatResponse, ErrorResponse
 from .gateway import complete, unique_object
@@ -75,6 +76,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.circuits = {
             name: Circuit(provider=name) for name in ("mock", "ollama", "gemini")
         }
+        app.state.hash_slots = CapacityLimiter(2)
         app.state.engine = engine
         app.state.sessions = db.session_factory(engine)
         try:
@@ -100,12 +102,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="LLM Gateway",
-        description="Phase 5 · Model evaluation and regression gates",
+        description="Phase 6.1 · Identity and session management",
         version="0.1.0",
         lifespan=lifespan,
     )
 
     app.include_router(management.router)
+    app.include_router(identity.router)
     app.include_router(devices.router)
     app.include_router(evaluation.router)
     app.state.links = {}
