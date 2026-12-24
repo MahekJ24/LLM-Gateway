@@ -40,17 +40,20 @@
       $('#secret').value = ''
     }
   }
-  async function api(url,method='GET',body) {
+  async function api(url,method='GET',body,raw=false) {
     const headers = {'Content-Type':'application/json'}
     if (session) headers.Authorization = 'Bearer ' + session
-    const r = await fetch('/manage'+url,{method,headers,body:JSON.stringify(body),cache:'no-store',redirect:'error'})
+    const r = await fetch('/manage'+url,{method,headers,body:raw?body:JSON.stringify(body),cache:'no-store',redirect:'error'})
     if (r.status === 401 && session) { location.reload(); throw Error('Session expired') }
+    if (!r.ok && r.status===409 && url.endsWith('/runs')) throw Error('A benchmark is already running for this application.')
+    if (!r.ok && [400,422].includes(r.status) && url.endsWith('/datasets')) throw Error('Invalid dataset. Check case IDs, evaluators and file format.')
     if (!r.ok) throw Error(({
       401:'Check your owner secret.',403:'Access denied by the model or workspace policy.',
       400:'Check the model selection and routing policy.',404:'Application or key unavailable.',
       409:'An application already uses this name.',429:'Provider rate limit reached.',
       503:'No permitted provider is available.'
     })[r.status] || 'Request failed ('+r.status+').')
+    if (url.includes('/export?')) return r.blob()
     return r.json()
   }
   function submit(selector,fn) {
@@ -276,14 +279,113 @@
     $('#pairBox').showModal()
     await devices()
   })
+  let evalRevision=0
+  const download=(blob,name)=>{
+    const link=make('a')
+    link.href=URL.createObjectURL(blob)
+    link.download=name
+    link.click()
+    setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+  }
+  const percent=v=>v==null?'—':Math.round(100*v)+'%'
+  async function evaluations(runId,preferred) {
+    const ticket=++evalRevision, root='/apps/'+active.id
+    const current=()=>ticket===evalRevision && location.hash==='#evals'
+    const [sets,runs]=await Promise.all([api(root+'/datasets'),api(root+'/runs')])
+    if (!current()) return
+    const select=$('#dataset'), report=$('#evalReport'), history=$('#evalHistory')
+    select.replaceChildren(...sets.map(d=>new Option(d.name+' · v'+d.version,d.id)))
+    if (sets.some(d=>d.id===preferred)) select.value=preferred
+    function choices(){
+      const d=sets.find(x=>x.id===select.value)
+      $('#datasetInfo').textContent=d?d.total+' cases · '+d.allowed_providers.join(', '):'Add a sample or import your first dataset.'
+      $('#evalModels').replaceChildren()
+      for (const m of active.models.filter(m=>me.models.includes(m))) {
+        const label=make('label'), box=make('input')
+        box.type='checkbox'
+        box.value=m
+        box.disabled=!d?.allowed_providers.includes(m.split('/')[0])
+        box.checked=!box.disabled && m==='mock/echo'
+        label.append(box,' '+m)
+        $('#evalModels').append(label)
+      }
+      for (const id of ['#exportEval','#linesEval','#runEval']) $(id).disabled=!d
+    }
+    select.onchange=choices
+    choices()
+    function bind(id,fn){const b=$(id);b.onclick=()=>task(b,fn)}
+    bind('#sampleEval',async()=>{
+      const d=await api(root+'/datasets','POST',{name:'Echo checks',cases:[
+        {id:'echo',prompt:'Hello',evaluator:'exact',expected:'Hello'},
+        {id:'format',prompt:'{"ready":true}',evaluator:'json'},
+        {id:'math',prompt:'Return only the answer to 2 + 2',expected:'4',evaluator:'reference'}
+      ]})
+      if(current()) await evaluations(null,d.id)
+    })
+    bind('#importEval',async()=>{
+      const file=$('#evalFile').files[0]
+      if (!file || file.size>1048576) throw Error('Choose a JSON or JSONL file up to 1 MiB.')
+      const raw=await file.text(), lines=/[.]jsonl$/i.test(file.name)
+      const d=await api(root+'/datasets','POST',lines?{jsonl:raw}:raw,!lines)
+      if(current()) {$('#evalFile').value=''; await evaluations(null,d.id)}
+    })
+    for(const [id,format] of [['#exportEval','json'],['#linesEval','jsonl']]) bind(id,async()=>{
+      const blob=await api(root+'/datasets/'+select.value+'/export?format='+format)
+      if(current()) download(blob,'dataset.'+format)
+    })
+    bind('#runEval',async()=>{
+      const models=Array.from(all('#evalModels input:checked'),x=>x.value)
+      if (!models.length || models.length>6) throw Error('Select 1–6 eligible models.')
+      const hosted=models.some(m=>m.startsWith('gemini/'))
+      if(hosted && !confirm('Send all case prompts and response schemas to Gemini? Charges may apply.')) return
+      const started=await api(root+'/runs','POST',{dataset_id:select.value,models,confirm_hosted:hosted})
+      if(current()) await evaluations(started.id,select.value)
+    })
+    bind('#evalRefresh',()=>evaluations(runId,select.value))
+    history.replaceChildren()
+    if(!runs.length) history.append(make('p','No benchmarks yet.'))
+    for(const r of runs){
+      const row=make('div',null,'row')
+      row.append(make('div',r.name+' · v'+r.version+' · '+new Date(r.created_at).toLocaleString()),make('small',r.status),action('View',()=>evaluations(r.id,r.dataset_id)))
+      history.append(row)
+    }
+    report.replaceChildren()
+    const id=runId||runs[0]?.id
+    if(!id) return
+    const r=await api(root+'/runs/'+id)
+    if(!current()) return
+    report.append(make('h2',r.name+' · v'+r.version+' · '+r.status+' · '+r.results.length+'/'+r.total*r.models.length))
+    for(const m of r.comparison){
+      const row=make('div',null,'row'), info=make('div')
+      info.append(make('strong',m.model),make('p',m.passed+' passed · '+m.quality_failures+' mismatches · '+m.errors+' errors · P95 '+(m.p95_ms==null?'—':Math.round(m.p95_ms)+' ms')+' · '+(m.estimated_usd==null?'Cost unknown':'$'+m.estimated_usd)))
+      row.append(info,make('strong',percent(m.pass_rate)+' pass'))
+      report.append(row)
+    }
+    const details=make('details')
+    details.append(make('summary','Case results'))
+    for(const x of r.results) details.append(make('p',[x.model_id,x.case_id,x.evaluator,x.error||(x.passed?'Pass':'Fail'),percent(x.score)].join(' · ')))
+    report.append(details,action('Download report',()=>download(new Blob([JSON.stringify(r,null,2)],{type:'application/json'}),'benchmark.json')))
+    if(r.status==='running') setTimeout(()=>{if(current()) evaluations(id,select.value).catch(()=>message('Refresh to check the run.'))},1500)
+  }
   window.showWorkspace = view => {
+    evalRevision++
+    $('#evalFile').value=''
+    if (view==='evals') {
+      $('#subtitle').textContent=active?.name||'Workspace'
+      $('#evalHint').hidden=!!active
+      $('#evalPanel').hidden=true
+      if(active){
+        const stamp=evalRevision+1
+        evaluations().then(()=>{if(evalRevision===stamp) $('#evalPanel').hidden=false}).catch(()=>message('Unable to load evaluations.'))
+      }
+    }
     if (view==='devices') {
       $('#subtitle').textContent=session?me?.workspace||'Workspace':'Sign in to manage devices'
       $('#devicePanel').hidden=!session
       if (session) task($('#reloadDevices'),devices)
     }
     const cta=$('#newKey')
-    const protectedPage=['apps','play','keys','devices'].includes(view)
+    const protectedPage=['apps','play','keys','devices','evals'].includes(view)
     if (!session) {
       if (protectedPage) $('#subtitle').textContent='Sign in to manage your workspace'
       if (view==='apps') $('#appList').textContent='Register your application, choose models and set its routing policy.'

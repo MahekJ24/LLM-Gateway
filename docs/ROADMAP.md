@@ -1,6 +1,6 @@
 # Delivery roadmap
 
-Phases 3 and 3.5 are implemented. Phase 3.6 adds outbound device connectivity before evaluation. Each row depends on the preceding phase. Close each phase with test evidence, updated documentation, known limitations and owner approval.
+Phase 4 adds application-scoped benchmarks after workspace ownership and outbound device connectivity. Each row depends on the preceding phase. Close each phase with test evidence, updated documentation, known limitations and owner approval.
 
 | Phase | Build in order | Evidence for review |
 | --- | --- | --- |
@@ -10,7 +10,7 @@ Phases 3 and 3.5 are implemented. Phase 3.6 adds outbound device connectivity be
 | 3 | Usage, estimated costs, explorer, Prometheus and Grafana | Reconcile attempts with totals and distinguish unknown cost from zero |
 | 3.5 | [Owner console](phases/phase-3.5.md), workspaces, applications, keys and policies | Verify isolation and key revocation |
 | 3.6 | [Outbound devices](phases/phase-3.6.md), WSS, cloud transit consent and Ollama | Verify pairing, disconnects, permissions and real hardware before rollout |
-| 4 | JSON/JSONL import and export, dataset storage, independent runner, scoring and reports | Compare two models on one dataset version and recover results from history |
+| 4 | [Model evaluation](phases/phase-4.md), JSON/JSONL import and export, dataset storage, independent runner, scoring and reports | Compare two models on one dataset version and recover results from history |
 | 5 | Baselines, thresholds, machine-readable reports and CI enforcement | Introduce a regression, observe failure, correct it and rerun |
 | 6 | Protected admin API, dashboard, application controls, rotation, policies, limits, budgets and audit | Manage two isolated applications, verify enforcement and repeat all MVP checks |
 

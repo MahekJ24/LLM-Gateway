@@ -25,7 +25,7 @@ from prometheus_client import (
 )
 from starlette.exceptions import HTTPException
 
-from . import accounting, db, devices, management
+from . import accounting, db, devices, evaluation, management
 from .config import Settings
 from .contracts import ChatRequest, ChatResponse, ErrorResponse
 from .gateway import complete, unique_object
@@ -100,13 +100,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="LLM Gateway",
-        description="Phase 3 · Chat, request history and usage",
+        description="Phase 4 · Chat, usage and model evaluation",
         version="0.1.0",
         lifespan=lifespan,
     )
 
     app.include_router(management.router)
     app.include_router(devices.router)
+    app.include_router(evaluation.router)
     app.state.links = {}
     app.state.settings = config
     app.state.telemetry = telemetry

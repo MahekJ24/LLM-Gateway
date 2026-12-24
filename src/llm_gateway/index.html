@@ -95,7 +95,30 @@
     <p id="empty" hidden>No requests match these filters.</p>
   </article>
   <article data-view="evals" hidden>
-    <h2>Evaluation runs</h2><p>Model comparisons and dataset scores will appear here when evaluation runs are available.</p>
+    <h2>Model evaluation</h2>
+    <p id="evalHint">Sign in and select an application to compare models.</p>
+    <div id="evalPanel" hidden>
+      <div class="bench">
+        <section>
+          <h2>1 · Dataset</h2>
+          <label>Version<select id="dataset"></select></label>
+          <p id="datasetInfo"></p>
+          <div class="evalActions"><button id="sampleEval" class="quiet">Add echo sample</button><button id="exportEval" class="quiet">Export JSON</button><button id="linesEval" class="quiet">JSONL</button></div>
+          <details><summary>Import JSON or JSONL</summary>
+            <p>Imports store prompts and references in PostgreSQL. Each import creates a new version.</p>
+            <input aria-label="Dataset file" type="file" id="evalFile" accept=".json,.jsonl">
+            <button id="importEval">Import dataset</button>
+          </details>
+        </section>
+        <section><h2>2 · Models</h2><div id="evalModels"></div>
+          <p>One request per case and model. No fallback. Provider charges may apply.</p>
+          <button id="runEval">Run benchmark</button>
+        </section>
+      </div>
+      <div id="evalReport" aria-live="polite"></div>
+      <div class="row"><h2>Run history</h2><button id="evalRefresh" class="quiet">Refresh</button></div>
+      <div id="evalHistory"></div>
+    </div>
   </article>
   <article data-view="keys" hidden>
     <h2>Gateway keys</h2><div id="keyList">Sign in to issue and revoke application keys.</div>

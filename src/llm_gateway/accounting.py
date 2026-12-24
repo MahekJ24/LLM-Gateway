@@ -92,7 +92,7 @@ async def explore(
             boundary += " AND split_part(model_id,'/',1)=:provider"
         result = await s.execute(
             text(
-                """SELECT id,created_at,requested_model,model_id,policy,strategy,reason,status,
+                """SELECT id,(SELECT run_id FROM evaluation.results WHERE request_id=operational.requests.id) evaluation_run_id,created_at,requested_model,model_id,policy,strategy,reason,status,
             latency_ms,input_tokens,output_tokens,blocked,finished_at FROM operational.requests
             WHERE application_id=:app"""
                 + boundary

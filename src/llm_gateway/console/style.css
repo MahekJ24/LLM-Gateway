@@ -121,3 +121,14 @@ dialog form{min-width:0;grid-template-columns:minmax(0,1fr)}
 @media(max-width:900px){.account{display:flex;align-items:center;justify-content:space-between;margin:12px 0 0;padding-top:10px}.account button{flex-shrink:0}}
 .signed .stats strong{font-size:clamp(20px,2vw,34px);overflow-wrap:anywhere}.signed dd, header p{overflow-wrap:anywhere}#keyBox:has(#keyForm button:disabled) .close{display:none}
 #deviceList p,#pairCode,#choices label{overflow-wrap:anywhere} #registerDevice{margin-bottom:16px} #deviceList .row{align-items:flex-start}
+.bench{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr));gap:16px}
+.bench section,#evalReport:not(:empty){padding:20px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg)}
+.bench select{display:block;width:100%;margin:8px 0}
+#evalPanel{overflow-wrap:anywhere}
+#evalPanel p{color:var(--muted);font-size:14px}
+#evalModels label{display:block;padding:6px 0}
+#evalReport{margin:20px 0}
+#evalReport .row>strong{color:var(--accent)}
+.evalActions{display:flex;flex-wrap:wrap;gap:8px}
+#evalPanel details{margin:16px 0}
+#evalFile{margin-bottom:10px}

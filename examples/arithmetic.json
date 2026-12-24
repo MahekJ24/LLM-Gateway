@@ -1,0 +1,10 @@
+{
+  "name": "Short arithmetic answers",
+  "description": "Illustrative format and scoring checks, too small for model selection.",
+  "allowed_providers": ["mock", "ollama"],
+  "cases": [
+    {"id":"addition","prompt":"Return only the numeral for two plus two.","expected":"4","evaluator":"reference","tags":["math"]},
+    {"id":"format","prompt":"Return a JSON object containing the sum of 2 and 3.","evaluator":"json"},
+    {"id":"keyword","prompt":"Write the English word for 7.","expected":"seven","evaluator":"contains"}
+  ]
+}
