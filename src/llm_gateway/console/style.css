@@ -120,3 +120,4 @@ dialog form{min-width:0;grid-template-columns:minmax(0,1fr)}
 #choices button{padding:4px 9px}
 @media(max-width:900px){.account{display:flex;align-items:center;justify-content:space-between;margin:12px 0 0;padding-top:10px}.account button{flex-shrink:0}}
 .signed .stats strong{font-size:clamp(20px,2vw,34px);overflow-wrap:anywhere}.signed dd, header p{overflow-wrap:anywhere}#keyBox:has(#keyForm button:disabled) .close{display:none}
+#deviceList p,#pairCode,#choices label{overflow-wrap:anywhere} #registerDevice{margin-bottom:16px} #deviceList .row{align-items:flex-start}

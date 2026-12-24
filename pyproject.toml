@@ -3,13 +3,26 @@ name = "llm-gateway"
 version = "0.1.0"
 requires-python = ">=3.13,<3.14"
 dependencies = [
-  "fastapi>=0.115,<1", "uvicorn>=0.34,<1", "pydantic>=2.11,<3",
-  "SQLAlchemy[asyncio]>=2.0.40,<2.1", "asyncpg>=0.30,<1",
-  "alembic>=1.15,<2", "prometheus-client>=0.21,<1", "httpx>=0.28,<1"
+  "fastapi>=0.115,<1",
+  "uvicorn>=0.34,<1",
+  "pydantic>=2.11,<3",
+  "SQLAlchemy[asyncio]>=2.0.40,<2.1",
+  "asyncpg>=0.30,<1",
+  "alembic>=1.15,<2",
+  "prometheus-client>=0.21,<1",
+  "httpx>=0.28,<1",
+  "websockets>=15,<17",
 ]
 
 [dependency-groups]
-dev = ["ruff", "mypy", "pytest", "pytest-asyncio"]
+dev = [
+    "ruff",
+    "mypy",
+    "pytest",
+    "pytest-asyncio",
+    "keyring>=25,<27",
+    "typer>=0.16,<1",
+]
 
 [tool.uv]
 package = false

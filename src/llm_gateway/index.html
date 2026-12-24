@@ -17,6 +17,7 @@
     <a href="#play">Playground</a>
     <a href="#requests">Requests</a>
     <a href="#providers">Providers</a>
+    <a href="#devices">Devices</a>
     <a href="#evals">Evals</a>
     <a href="#keys">API keys</a>
     <a href="#settings">Settings</a>
@@ -31,6 +32,18 @@
     <div><h1>Overview</h1><p id="subtitle">Sample data · last 24 hours</p></div>
     <button id="newKey">New API key</button>
   </header>
+  <article data-view="devices" hidden>
+    <h2>Connected devices</h2>
+    <p>Run Ollama on your own machine. The gateway reads prompts and responses in transit. Device-only data residency is unavailable.</p>
+    <div id="devicePanel" hidden>
+      <form id="registerDevice">
+        <label>Device name<input id="deviceName" maxlength="80" required placeholder="My Mac"></label>
+        <button>Add device</button>
+      </form>
+      <button type="button" class="quiet" id="reloadDevices">Refresh devices</button>
+      <div id="deviceList"></div>
+    </div>
+  </article>
   <article data-view="apps" hidden><h2>Workspace applications</h2><div id="appList"></div></article>
   <article data-view="play" hidden>
     <h2>Test a request</h2>
@@ -105,6 +118,12 @@
     </div></article>
   </section>
 </main>
+<dialog id="pairBox" aria-label="Pair a device">
+  <h2>Pair your device</h2>
+  <p>Paste this single-use code into the connector login prompt within five minutes. Keep it private.</p>
+  <code id="pairCode"></code>
+  <p>Start the connector, select local models and refresh the device list. Approve each model here before assigning it to an application.</p>
+</dialog>
 <dialog id="loginBox" aria-label="Owner sign in">
   <form id="loginForm">
     <h2>Sign in to your workspace</h2>

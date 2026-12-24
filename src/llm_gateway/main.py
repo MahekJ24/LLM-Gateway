@@ -25,7 +25,7 @@ from prometheus_client import (
 )
 from starlette.exceptions import HTTPException
 
-from . import accounting, db, management
+from . import accounting, db, devices, management
 from .config import Settings
 from .contracts import ChatRequest, ChatResponse, ErrorResponse
 from .gateway import complete, unique_object
@@ -106,6 +106,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     app.include_router(management.router)
+    app.include_router(devices.router)
+    app.state.links = {}
     app.state.settings = config
     app.state.telemetry = telemetry
 
@@ -234,6 +236,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 request.state.request_id,
                 app.state.circuits,
                 telemetry,
+                app.state.links,
             )
         except Rejected as exc:
             return failure(

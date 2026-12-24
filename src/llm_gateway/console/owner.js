@@ -35,6 +35,7 @@
     dialog.append(problem,close)
     dialog.onclose = () => {
       problem.hidden = true
+      $('#pairCode').textContent=''
       $('#keyValue').textContent = ''
       $('#secret').value = ''
     }
@@ -45,7 +46,7 @@
     const r = await fetch('/manage'+url,{method,headers,body:JSON.stringify(body),cache:'no-store',redirect:'error'})
     if (r.status === 401 && session) { location.reload(); throw Error('Session expired') }
     if (!r.ok) throw Error(({
-      409:'That application name is already in use.',401:'Check your owner secret.',403:'Access denied by the model or workspace policy.',
+      401:'Check your owner secret.',403:'Access denied by the model or workspace policy.',
       400:'Check the model selection and routing policy.',404:'Application or key unavailable.',
       409:'An application already uses this name.',429:'Provider rate limit reached.',
       503:'No permitted provider is available.'
@@ -240,9 +241,49 @@
       }
     } catch(e) {$('#answer').textContent='';throw e}
   })
+  async function devices() {
+    const rows=await api('/devices'), list=$('#deviceList')
+    list.replaceChildren()
+    if (!rows.length) list.append(make('p','No devices yet. Pair a machine to make its approved models available here.'))
+    for (const d of rows) {
+      const row=make('div',null,'row'), info=make('div')
+      const status=d.revoked?'Revoked':d.online?'Online · '+d.active+' active':d.paired?'Offline':Date.parse(d.expires_at)<Date.now()?'Expired':'Awaiting pairing'
+      info.append(make('h2',d.name),make('small',status+' · '+d.attempts+' attempts in 24h · '+d.id.slice(0,8)))
+      for (const m of new Set([...d.models,...d.approved])) {
+        const item=make('p',m+' · ')
+        if (d.approved.includes(m)) item.append('Approved · '+('ollama/device-'+d.id+'-'+m))
+        else item.append(action('Approve cloud transit',async ()=>{
+          if (!confirm('The gateway can read prompts and replies for '+m+'. Allow this model to be assigned to applications?')) return
+          await api('/devices/'+d.id+'/models','POST',{name:m,allow_cloud_transit:true})
+          await reload()
+        }))
+        info.append(item)
+      }
+      row.append(info)
+      if (!d.revoked) row.append(action('Revoke',async ()=>{
+        if (!confirm('Disconnect '+d.name+' and disable all of its models?')) return
+        await api('/devices/'+d.id,'DELETE')
+        await reload()
+      }))
+      list.append(row)
+    }
+  }
+  $('#reloadDevices').onclick=()=>task($('#reloadDevices'),devices)
+  submit('#registerDevice',async ()=>{
+    const result=await api('/devices','POST',{name:$('#deviceName').value})
+    $('#deviceName').value=''
+    $('#pairCode').textContent=result.code
+    $('#pairBox').showModal()
+    await devices()
+  })
   window.showWorkspace = view => {
+    if (view==='devices') {
+      $('#subtitle').textContent=session?me?.workspace||'Workspace':'Sign in to manage devices'
+      $('#devicePanel').hidden=!session
+      if (session) task($('#reloadDevices'),devices)
+    }
     const cta=$('#newKey')
-    const protectedPage=['apps','play','keys'].includes(view)
+    const protectedPage=['apps','play','keys','devices'].includes(view)
     if (!session) {
       if (protectedPage) $('#subtitle').textContent='Sign in to manage your workspace'
       if (view==='apps') $('#appList').textContent='Register your application, choose models and set its routing policy.'

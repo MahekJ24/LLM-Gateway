@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from . import accounting, providers, registry
 from .config import Settings
 from .contracts import ChatRequest, ChatResponse, JsonOutput, StringProperty
+from .hub import Link
 from .reliability import Circuit, delay
 from .routing import (
     Rejected,
@@ -159,6 +160,7 @@ async def complete(
     rid: str,
     circuits: dict[str, Circuit],
     telemetry: Telemetry,
+    links: dict[str, Link] | None = None,
 ) -> ChatResponse:
     start = time.monotonic()
     try:
@@ -170,7 +172,12 @@ async def complete(
     number = 0
     while queue:
         model, retries = queue.pop(0)
-        circuit = circuits[model.provider]
+        link = links.get(model.device_id) if links and model.device_id else None
+        circuit = (
+            (link.circuit if link else Circuit(provider="ollama"))
+            if model.device_id
+            else circuits[model.provider]
+        )
         generation = circuit.generation
         acquired = False
         try:
@@ -219,11 +226,12 @@ async def complete(
                     ).first()
                     await session.execute(
                         text("""INSERT INTO operational.request_attempts
-                    (request_id,attempt_number,model_id,pricing_version) VALUES (:id,:number,:model,:version)"""),
+                    (request_id,attempt_number,model_id,pricing_version,device_id) VALUES (:id,:number,:model,:version,:device)"""),
                         {
                             "id": rid,
                             "number": number,
                             "model": model.id,
+                            "device": model.device_id,
                             "version": rates.version if rates else None,
                         },
                     )
@@ -246,16 +254,39 @@ async def complete(
             if remaining <= 0:
                 raise TimeoutError
             async with asyncio.timeout(min(remaining, settings.attempt_timeout)):
-                result = await providers.generate(
-                    model.provider, model.native, req, client, settings
-                )
+                if model.device_id:
+                    if not link or not model.device_model:
+                        raise providers.ProviderFailure("device_unavailable", 503)
+
+                    async def recheck(model: registry.Model = model) -> None:
+                        try:
+                            async with factory.begin() as s:
+                                if (
+                                    await registry.authenticate(s, key) != grant
+                                    or await registry.resolve(s, key, model.id) != model
+                                ):
+                                    raise providers.ProviderFailure(
+                                        "revalidation_failed", 403
+                                    )
+                        except (SQLAlchemyError, OSError):
+                            raise providers.ProviderFailure(
+                                "database_unavailable", 503
+                            ) from None
+
+                    result = await link.run(model.device_model, req, recheck)
+                else:
+                    result = await providers.generate(
+                        model.provider, model.native, req, client, settings
+                    )
             if not valid_output(req, result.content):
                 error = Rejected(502, "output_schema_mismatch")
         except providers.ProviderFailure as exc:
             error = Rejected(exc.status, exc.code)
             guidance = exc.guidance
         except TimeoutError:
-            error = Rejected(504, "provider_timeout")
+            error = Rejected(
+                504, "device_timeout" if model.device_id else "provider_timeout"
+            )
         except (asyncio.CancelledError, Exception):
             if circuit.probing and generation == circuit.generation:
                 circuit.failure(time.monotonic())
@@ -266,7 +297,12 @@ async def complete(
         transient = bool(
             error
             and error.code
-            in {"provider_timeout", "provider_unavailable", "provider_rate_limited"}
+            in {
+                "device_unavailable",
+                "provider_timeout",
+                "provider_unavailable",
+                "provider_rate_limited",
+            }
         )
         if generation == circuit.generation:
             if transient:
@@ -276,6 +312,7 @@ async def complete(
         pause = delay(retries, guidance)
         again = (
             transient
+            and not model.device_id
             and retries < settings.max_retries
             and now + pause < deadline
             and circuit.failures < circuit.threshold

@@ -31,6 +31,8 @@ class Model:
     structured: bool
     tasks: tuple[str, ...] = ()
     cost_micros: int | None = None
+    device_id: str | None = None
+    device_model: str | None = None
 
 
 def digest(key: str) -> str:
@@ -64,11 +66,13 @@ async def authenticate(session: AsyncSession, key: str) -> Grant | None:
 async def resolve(session: AsyncSession, key: str, selector: str) -> Model | None:
     row = (
         await session.execute(
-            text("""SELECT m.id,m.provider,m.native,m.context_limit,m.structured,m.tasks,m.cost_micros
+            text("""SELECT m.id,m.provider,m.native,m.context_limit,m.structured,m.tasks,m.cost_micros,m.device_id,m.device_model
         FROM config.models m JOIN config.providers p ON p.id=m.provider
         JOIN config.api_key_permissions g ON g.model_id=m.id
         WHERE EXISTS (SELECT 1 FROM config.api_keys k JOIN config.applications a ON a.id=k.application_id
-        WHERE k.key_hash=g.key_hash AND (a.workspace_id IS NULL OR EXISTS (
+        WHERE k.key_hash=g.key_hash AND (m.device_id IS NULL OR EXISTS
+        (SELECT FROM config.devices d WHERE d.id=m.device_id AND d.workspace_id=a.workspace_id AND NOT d.revoked))
+        AND (a.workspace_id IS NULL OR EXISTS (
         SELECT 1 FROM config.workspace_models w WHERE w.workspace_id=a.workspace_id AND w.model_id=m.id)))
         AND g.key_hash=:hash AND (m.alias=:model OR m.id=:model)
         AND p.enabled AND m.enabled"""),
@@ -84,6 +88,8 @@ async def resolve(session: AsyncSession, key: str, selector: str) -> Model | Non
             row.structured,
             tuple(row.tasks),
             row.cost_micros,
+            row.device_id,
+            row.device_model,
         )
         if row
         else None
@@ -258,11 +264,13 @@ async def reconcile(factory: Factory) -> int:
 
 async def ordered(session: AsyncSession, key: str) -> list[Model]:
     rows = await session.execute(
-        text("""SELECT m.id,m.provider,m.native,m.context_limit,m.structured,m.tasks,m.cost_micros
+        text("""SELECT m.id,m.provider,m.native,m.context_limit,m.structured,m.tasks,m.cost_micros,m.device_id,m.device_model
     FROM config.api_key_permissions g JOIN config.models m ON m.id=g.model_id
     JOIN config.providers p ON p.id=m.provider
     WHERE EXISTS (SELECT 1 FROM config.api_keys k JOIN config.applications a ON a.id=k.application_id
-        WHERE k.key_hash=g.key_hash AND (a.workspace_id IS NULL OR EXISTS (
+        WHERE k.key_hash=g.key_hash AND (m.device_id IS NULL OR EXISTS
+        (SELECT FROM config.devices d WHERE d.id=m.device_id AND d.workspace_id=a.workspace_id AND NOT d.revoked))
+        AND (a.workspace_id IS NULL OR EXISTS (
         SELECT 1 FROM config.workspace_models w WHERE w.workspace_id=a.workspace_id AND w.model_id=m.id)))
         AND g.key_hash=:hash AND g.priority IS NOT NULL AND m.enabled AND p.enabled
     ORDER BY g.priority,m.id"""),
@@ -277,6 +285,8 @@ async def ordered(session: AsyncSession, key: str) -> list[Model]:
             row.structured,
             tuple(row.tasks),
             row.cost_micros,
+            row.device_id,
+            row.device_model,
         )
         for row in rows
     ]

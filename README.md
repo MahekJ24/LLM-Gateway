@@ -1,5 +1,7 @@
 # LLM Gateway
 
+[Phase 3.6 outbound Ollama connector](docs/phases/phase-3.6.md) · [Architecture decisions](docs/adr/0004-workspaces-and-devices.md)
+
 [Phase 3.5 owner console and application onboarding](docs/phases/phase-3.5.md) are available on this branch.
 
 [Phase 3 usage reports and local monitoring](docs/phases/phase-3.md) are available on this branch.

@@ -10,4 +10,4 @@ RUN --mount=type=bind,from=ghcr.io/astral-sh/uv:0.13.9,source=/uv,target=/usr/lo
     chmod -R a+rX src migrations && chmod a+r alembic.ini pyproject.toml
 ENV PATH="/app/.venv/bin:$PATH" PYTHONPATH=/app/src PYTHONDONTWRITEBYTECODE=1
 USER 65532
-CMD ["uvicorn", "llm_gateway.main:create_app", "--factory", "--no-access-log", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "llm_gateway.main:create_app", "--factory", "--ws", "websockets-sansio", "--ws-max-size", "1048576", "--no-access-log", "--host", "0.0.0.0", "--port", "8000"]

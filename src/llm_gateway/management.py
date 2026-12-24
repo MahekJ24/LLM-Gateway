@@ -322,6 +322,7 @@ async def play(request: Request, aid: str, body: ChatRequest) -> Any:
             request.state.request_id,
             state.circuits,
             state.telemetry,
+            state.links,
         )
     except Rejected as exc:
         raise HTTPException(exc.status, exc.code) from None
