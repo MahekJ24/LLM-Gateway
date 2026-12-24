@@ -1,0 +1,6 @@
+{
+  "min_pass_rate": 1,
+  "max_pass_drop": 0,
+  "max_error_rate": 0,
+  "max_case_regressions": 0
+}

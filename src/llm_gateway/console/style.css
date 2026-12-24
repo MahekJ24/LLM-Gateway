@@ -132,3 +132,7 @@ dialog form{min-width:0;grid-template-columns:minmax(0,1fr)}
 .evalActions{display:flex;flex-wrap:wrap;gap:8px}
 #evalPanel details{margin:16px 0}
 #evalFile{margin-bottom:10px}
+.gate{margin-top:20px;padding:18px;background:var(--card);border:1px solid var(--border);border-radius:var(--radius)}
+.gateFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:14px;margin:16px 0}
+.gate .approved{color:var(--accent)}
+#evalReport .gate .problem{color:var(--error)}

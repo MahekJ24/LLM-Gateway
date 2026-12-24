@@ -279,6 +279,62 @@
     $('#pairBox').showModal()
     await devices()
   })
+  function qualityGate(r,pinned,root,current,report) {
+    const gate=r.gate
+    const panel=make('section',null,'gate')
+    const title=gate?(gate.passed?'Gate passed':'Gate failed'):r.baseline_id?'Gate pending':'No gate on this run'
+    panel.append(make('strong',title,gate?(gate.passed?'approved':'problem'):''))
+    if (gate) {
+      panel.append(make('p','Compared with '+gate.baseline_id.slice(0,8)))
+      if(gate.error) panel.append(make('p','Incomplete or incompatible results'))
+      for(const item of gate.models||[]){
+        const line=make('div')
+        line.append(make('strong',item.model),make('p',percent(item.baseline.pass_rate)+' → '+percent(item.candidate.pass_rate)+' pass · '+item.case_regressions+' newly failing cases'))
+        if(item.violations.length) line.append(make('p',item.violations.map(x=>x.replaceAll('_',' ')).join(' · '),'problem'))
+        panel.append(line)
+      }
+      panel.append(action('Download verdict',()=>download(new Blob([JSON.stringify(gate,null,2)],{type:'application/json'}),'gate.json')))
+    }
+    if(r.status==='completed'){
+      const isPinned=pinned?.run_id===r.id
+      const info=make('p',isPinned?'This run is the active baseline.':pinned?'Active baseline · '+pinned.run_id.slice(0,8):'Pin a reference for future runs on this version and model set.')
+      panel.append(info)
+      const setup=make('details'), fields=make('div',null,'gateFields')
+      setup.append(make('summary','Baseline and thresholds'),make('p','Rates use fractions (0.05 = 5%). Leave optional limits blank to disable them. Missing costs fail enabled cost checks.'),fields)
+      const inputs={}
+      for(const [key,label,initial] of [
+        ['min_pass_rate','Minimum pass rate',0],['max_pass_drop','Maximum pass rate drop',0],
+        ['max_error_rate','Maximum error rate',0],['max_case_regressions','Allowed newly failing cases',0],
+        ['max_p95_ms','P95 ceiling (ms)',''],['max_p95_increase','P95 growth limit',''],
+        ['max_cost_usd','Cost ceiling (USD)',''],['max_cost_increase','Cost growth limit','']
+      ]){
+        const el=make('label',label), input=make('input')
+        input.name=key
+        input.type='number'
+        input.min='0'
+        input.step=key==='max_case_regressions'?'1':'any'
+        if(key.endsWith('rate')||key==='max_pass_drop') input.max='1'
+        if(key==='max_case_regressions') input.max='100'
+        input.required=initial!==''
+        input.value=pinned?.policy[key]??initial
+        el.append(input)
+        fields.append(el)
+        inputs[key]=input
+      }
+      setup.append(action('Pin baseline',async()=>{
+        const policy={}
+        for(const [key,input] of Object.entries(inputs)){
+          if(!input.reportValidity()) return
+          if(input.value!=='') policy[key]=input.valueAsNumber
+        }
+        if(!confirm('Use this run as the baseline for future matching benchmarks? Past decisions stay unchanged.')) return
+        await api(root+'/baseline','PUT',{baseline_id:r.id,policy})
+        if(current()) await evaluations(r.id,r.dataset_id)
+      }))
+      panel.append(setup)
+    }
+    report.append(panel)
+  }
   let evalRevision=0
   const download=(blob,name)=>{
     const link=make('a')
@@ -291,7 +347,7 @@
   async function evaluations(runId,preferred) {
     const ticket=++evalRevision, root='/apps/'+active.id
     const current=()=>ticket===evalRevision && location.hash==='#evals'
-    const [sets,runs]=await Promise.all([api(root+'/datasets'),api(root+'/runs')])
+    const [sets,runs,pins]=await Promise.all([api(root+'/datasets'),api(root+'/runs'),api(root+'/baselines')])
     if (!current()) return
     const select=$('#dataset'), report=$('#evalReport'), history=$('#evalHistory')
     select.replaceChildren(...sets.map(d=>new Option(d.name+' · v'+d.version,d.id)))
@@ -346,7 +402,7 @@
     if(!runs.length) history.append(make('p','No benchmarks yet.'))
     for(const r of runs){
       const row=make('div',null,'row')
-      row.append(make('div',r.name+' · v'+r.version+' · '+new Date(r.created_at).toLocaleString()),make('small',r.status),action('View',()=>evaluations(r.id,r.dataset_id)))
+      row.append(make('div',r.name+' · v'+r.version+' · '+new Date(r.created_at).toLocaleString()),make('small',r.gate?(r.gate.passed?'Gate passed':'Gate failed'):r.status),action('View',()=>evaluations(r.id,r.dataset_id)))
       history.append(row)
     }
     report.replaceChildren()
@@ -361,6 +417,8 @@
       row.append(info,make('strong',percent(m.pass_rate)+' pass'))
       report.append(row)
     }
+    const pinned=pins.find(p=>p.dataset_id===r.dataset_id&&p.models.length===r.models.length&&p.models.every(m=>r.models.includes(m)))
+    qualityGate(r,pinned,root,current,report)
     const details=make('details')
     details.append(make('summary','Case results'))
     for(const x of r.results) details.append(make('p',[x.model_id,x.case_id,x.evaluator,x.error||(x.passed?'Pass':'Fail'),percent(x.score)].join(' · ')))

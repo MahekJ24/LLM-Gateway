@@ -100,7 +100,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="LLM Gateway",
-        description="Phase 4 · Chat, usage and model evaluation",
+        description="Phase 5 · Model evaluation and regression gates",
         version="0.1.0",
         lifespan=lifespan,
     )

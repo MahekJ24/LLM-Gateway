@@ -13,7 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import State
 
-from . import registry
+from . import gates, registry
 from .contracts import Wire
 from .gateway import complete, unique_object
 from .management import issue, owner
@@ -194,6 +194,7 @@ async def execute(
                 ),
                 {"status": status, "id": run},
             )
+            await finalize_gate(s, run)
 
 
 @router.post("/runs")
@@ -231,9 +232,17 @@ async def start(
                 raise HTTPException(409)
             await s.execute(
                 text(
-                    """INSERT INTO evaluation.runs(id,dataset_id,models,status) VALUES(:id,:dataset,:models,'running')"""
+                    """INSERT INTO evaluation.runs(id,dataset_id,models,status,baseline_id,gate_policy)
+                    SELECT :id,d.id,:models,'running',b.run_id,b.policy FROM evaluation.datasets d
+                    LEFT JOIN evaluation.baselines b ON b.dataset_id=d.id AND b.models=:canonical
+                    WHERE d.id=:dataset"""
                 ),
-                {"id": run, "dataset": body.dataset_id, "models": body.models},
+                {
+                    "id": run,
+                    "dataset": body.dataset_id,
+                    "models": body.models,
+                    "canonical": sorted(body.models),
+                },
             )
         tasks.add_task(execute, state, key, run, data, body.models)
     except BaseException:
@@ -242,7 +251,7 @@ async def start(
     return {"id": run}
 
 
-HISTORY = """SELECT r.id,d.id dataset_id,d.name,d.version,r.models,r.created_at,r.finished_at,
+HISTORY = """SELECT r.id,r.gate,r.baseline_id,d.id dataset_id,d.name,d.version,r.models,r.created_at,r.finished_at,
 jsonb_array_length(d.body->'cases') AS total,
 CASE WHEN r.status='running' AND r.created_at<now()-interval '6 minutes' THEN 'expired' ELSE r.status END status
 FROM evaluation.runs r JOIN evaluation.datasets d ON r.dataset_id=d.id WHERE d.application_id=:app"""
@@ -304,26 +313,97 @@ def summarize(model: str, items: list[dict[str, Any]]) -> dict[str, Any]:
 async def report(request: Request, aid: str, run: str) -> dict[str, Any]:
     async with request.app.state.sessions.begin() as s:
         await owner(s, request, aid)
-        row = (
-            (
-                await s.execute(
-                    text(HISTORY + " AND r.id=:run"), {"app": aid, "run": run}
-                )
-            )
-            .mappings()
-            .first()
-        )
-        if not row:
-            raise HTTPException(404)
-        rows = await s.execute(
-            text(
-                """SELECT * FROM evaluation.results WHERE run_id=:run ORDER BY model_id,case_id"""
-            ),
-            {"run": run},
-        )
-        items = [dict(r) for r in rows.mappings()]
+        row = await evidence(s, aid, run)
+        items = row["results"]
     return {
         **row,
         "results": items,
         "comparison": [summarize(m, items) for m in row["models"]],
     }
+
+
+class Pin(Wire):
+    baseline_id: str
+    policy: gates.Policy
+
+
+async def evidence(s: AsyncSession, aid: str, run: str) -> dict[str, Any]:
+    row = (
+        (await s.execute(text(HISTORY + " AND r.id=:run"), {"app": aid, "run": run}))
+        .mappings()
+        .first()
+    )
+    if not row:
+        raise HTTPException(404)
+    rows = await s.execute(
+        text(
+            "SELECT * FROM evaluation.results WHERE run_id=:run ORDER BY model_id,case_id"
+        ),
+        {"run": run},
+    )
+    return {**row, "results": [dict(r) for r in rows.mappings()]}
+
+
+@router.put("/baseline")
+async def pin(request: Request, aid: str, body: Pin) -> dict[str, Any]:
+    async with request.app.state.sessions.begin() as s:
+        await owner(s, request, aid)
+        raw = await evidence(s, aid, body.baseline_id)
+        try:
+            baseline = gates.validated(raw)
+        except ValueError:
+            raise HTTPException(400) from None
+        await s.execute(
+            text("""INSERT INTO evaluation.baselines(dataset_id,models,run_id,policy)
+        VALUES(:did,:models,:run,CAST(:policy AS jsonb)) ON CONFLICT(dataset_id,models)
+        DO UPDATE SET run_id=excluded.run_id,policy=excluded.policy"""),
+            {
+                "did": baseline.dataset_id,
+                "models": sorted(baseline.models),
+                "run": baseline.id,
+                "policy": body.policy.model_dump_json(),
+            },
+        )
+    return body.model_dump()
+
+
+@router.get("/baselines")
+async def baselines(request: Request, aid: str) -> list[dict[str, Any]]:
+    async with request.app.state.sessions.begin() as s:
+        await owner(s, request, aid)
+        rows = await s.execute(
+            text("""SELECT b.dataset_id,b.run_id,b.models,b.policy FROM evaluation.baselines b
+        JOIN evaluation.datasets d ON d.id=b.dataset_id WHERE d.application_id=:aid"""),
+            {"aid": aid},
+        )
+        return [dict(r) for r in rows.mappings()]
+
+
+async def finalize_gate(s: AsyncSession, run: str) -> None:
+    row = (
+        await s.execute(
+            text("""SELECT d.application_id,r.baseline_id,r.gate_policy FROM evaluation.runs r
+    JOIN evaluation.datasets d ON d.id=r.dataset_id WHERE r.id=:id AND r.baseline_id IS NOT NULL"""),
+            {"id": run},
+        )
+    ).first()
+    if not row:
+        return
+    try:
+        verdict = gates.evaluate(
+            await evidence(s, row.application_id, row.baseline_id),
+            await evidence(s, row.application_id, run),
+            gates.Policy.model_validate(row.gate_policy),
+        )
+    except (ValueError, HTTPException):
+        verdict = {
+            "passed": False,
+            "error": "incomplete_or_incompatible",
+            "baseline_id": row.baseline_id,
+            "candidate_id": run,
+            "policy": row.gate_policy,
+        }
+    await s.execute(
+        text("UPDATE evaluation.runs SET gate=CAST(:result AS jsonb) WHERE id=:id"),
+        {"result": json.dumps(verdict), "id": run},
+    )

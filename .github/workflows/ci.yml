@@ -31,6 +31,18 @@ jobs:
       - run: uv run mypy src tests
       - run: uv run alembic upgrade head
       - run: uv run pytest -q
+      - name: Require offline evaluation gate
+        env:
+          PYTHONPATH: src
+        run: uv run python -m llm_gateway.gate_cli mock ci/benchmark.json ci/quality.json > gate.json
+      - name: Save content-free evaluation verdict
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: evaluation-verdict
+          path: gate.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Start a clean Compose deployment
         run: |
           export POSTGRES_PASSWORD="$(openssl rand -hex 24)"

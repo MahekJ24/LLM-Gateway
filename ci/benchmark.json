@@ -1,0 +1,10 @@
+{
+  "name":"Gateway offline contract",
+  "allowed_providers":["mock"],
+  "cases":[
+    {"id":"whitespace","prompt":" Keep spaces ","expected":" Keep spaces ","evaluator":"exact"},
+    {"id":"unicode","prompt":"café ✓","expected":"café ✓","evaluator":"exact"},
+    {"id":"json","prompt":"{\"count\":3}","evaluator":"json"},
+    {"id":"flag","prompt":"Return an object with a boolean flag","evaluator":"schema","response_format":{"type":"json_schema","json_schema":{"name":"flag","strict":true,"schema":{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"}},"additionalProperties":false}}}}
+  ]
+}

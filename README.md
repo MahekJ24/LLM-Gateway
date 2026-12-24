@@ -1,5 +1,7 @@
 # LLM Gateway
 
+[Phase 5 regression gates and CI guide](docs/phases/phase-5.md)
+
 [Phase 4 model evaluation and dataset guide](docs/phases/phase-4.md)
 
 [Phase 3.6 outbound Ollama connector](docs/phases/phase-3.6.md) · [Architecture decisions](docs/adr/0004-workspaces-and-devices.md)
