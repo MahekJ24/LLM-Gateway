@@ -68,6 +68,8 @@ async def begin(
         grant = await registry.authenticate(s, key)
         if not grant:
             raise Rejected(401, "invalid_key")
+        if "inference" not in grant.scopes:
+            raise Rejected(403, "insufficient_scope")
         auto = req.model == "auto"
         primary = None if auto else await registry.resolve(s, key, req.model)
         models = await registry.ordered(s, key) if auto or fallback_enabled(req) else []
@@ -83,6 +85,11 @@ async def begin(
             model = None
         elif auto and not routes:
             error = Rejected(403, "no_eligible_model")
+        if not error:
+            if not await registry.reserve_request(s, key):
+                error = Rejected(429, "key_quota_exhausted")
+            elif not await registry.touch(s, key):
+                raise Rejected(401, "invalid_key")
         blocked = []
         if fallback_enabled(req):
             for candidate in models:

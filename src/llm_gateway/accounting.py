@@ -63,9 +63,7 @@ async def explore(
     if not 1 <= limit <= 100:
         raise ValueError("Invalid page size")
     async with factory.begin() as s:
-        grant = await registry.authenticate(s, key)
-        if not grant:
-            raise PermissionError
+        grant = await registry.report_grant(s, key, "requests")
         params: dict[str, Any] = {"app": grant.app, "n": limit + 1}
         boundary = ""
         if cursor is not None:
@@ -137,9 +135,7 @@ async def summary(
     if period not in {"day", "month"}:
         raise ValueError("Invalid period")
     async with factory.begin() as s:
-        grant = await registry.authenticate(s, key)
-        if not grant:
-            raise PermissionError
+        grant = await registry.report_grant(s, key, "usage")
         result = await s.execute(
             text("""WITH model_days AS (
           SELECT bucket,model_id,attempts,requests,failed_attempts,pending_attempts,
@@ -183,9 +179,7 @@ async def summary(
 
 async def daily(factory: registry.Factory, key: str) -> list[dict[str, Any]]:
     async with factory.begin() as s:
-        grant = await registry.authenticate(s, key)
-        if not grant:
-            raise PermissionError
+        grant = await registry.report_grant(s, key, "usage")
         rows = await s.execute(
             text("""SELECT bucket,totals-'models' AS data FROM operational.daily
             WHERE application_id=:app AND sealed

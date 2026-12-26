@@ -70,6 +70,13 @@ async def test_dispatch_rotation(db_url: str, monkeypatch: pytest.MonkeyPatch) -
                 {"ws": ws, "n": name},
             )
 
+            await s.execute(
+                text(
+                    "INSERT INTO config.app_models SELECT a.id,m.id,0 FROM config.applications a CROSS JOIN config.models m WHERE a.name=:n AND m.alias=:alias"
+                ),
+                {"n": name, "alias": alias},
+            )
+
         async def chat() -> int:
             return (
                 await c.post(

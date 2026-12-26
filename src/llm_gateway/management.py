@@ -2,6 +2,7 @@
 
 import re
 import secrets
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -200,7 +201,7 @@ async def persist_application(
         await s.execute(
             text("""INSERT INTO config.api_key_permissions(key_hash,model_id,priority)
             SELECT k.key_hash,m.model_id,m.priority FROM config.api_keys k JOIN config.app_models m USING(application_id)
-            WHERE k.application_id=:app AND k.revoked_at IS NULL"""),
+            WHERE k.application_id=:app AND k.revoked_at IS NULL AND (k.model_limit IS NULL OR m.model_id=ANY(k.model_limit))"""),
             args,
         )
     return {"id": aid}
@@ -216,35 +217,121 @@ async def edit(request: Request, aid: str, body: Application) -> dict[str, str]:
     return await save(request, body, aid)
 
 
+class KeySpec(Label):
+    scopes: list[Literal["inference", "requests", "usage"]] = Field(
+        default=["inference"], min_length=1, max_length=3
+    )
+    models: list[str] | None = Field(default=None, min_length=1, max_length=32)
+    expires_at: str | None = Field(default=None, max_length=64)
+    max_requests: int | None = Field(default=None, ge=1, le=10**12)
+
+
+class Rotation(Body):
+    overlap_seconds: int = Field(ge=0, le=86400)
+
+
 async def issue(
-    request: Request, aid: str, label: str, temporary: bool = False
+    request: Request,
+    aid: str,
+    label: str,
+    temporary: bool = False,
+    *,
+    spec: KeySpec | None = None,
+    rotation: tuple[str, int] | None = None,
 ) -> dict[str, str]:
     key = "gw_" + secrets.token_urlsafe(32)
-    args = {
-        "h": registry.digest(key),
-        "app": aid,
-        "label": label,
-        "temporary": temporary,
-    }
+    options = spec or KeySpec(name=label)
     async with request.app.state.sessions.begin() as s:
         await authorize(s, request, aid)
-        args["issuer"] = request.state.actor.uid
+        allowed = list(
+            await s.scalars(
+                text(
+                    "SELECT model_id FROM config.app_models WHERE application_id=:app ORDER BY priority"
+                ),
+                {"app": aid},
+            )
+        )
+        models = options.models if options.models is not None else allowed
+        if not models or set(models) - set(allowed):
+            raise HTTPException(403)
+        if len(models) != len(set(models)) or len(options.scopes) != len(
+            set(options.scopes)
+        ):
+            raise HTTPException(400)
+        expiry = None
+        if options.expires_at is not None:
+            try:
+                expiry = datetime.fromisoformat(options.expires_at)
+                if expiry.tzinfo is None or expiry.astimezone(UTC) <= datetime.now(UTC):
+                    raise ValueError
+            except (ValueError, OverflowError):
+                raise HTTPException(400) from None
+        args: dict[str, Any] = {
+            "h": registry.digest(key),
+            "app": aid,
+            "label": label,
+            "temporary": temporary,
+            "issuer": request.state.actor.uid,
+            "prefix": key[:11],
+            "models": models,
+            "scopes": options.scopes,
+            "expires": expiry,
+            "cap": options.max_requests,
+            "root": None,
+        }
+        if rotation:
+            old = (
+                await s.execute(
+                    text("""SELECT label,scopes,model_limit,expires_at,max_requests,
+                coalesce(quota_root,public_id) AS root,rotated_at,revoked_at,
+                expires_at<=clock_timestamp() AS expired FROM config.api_keys
+                WHERE application_id=:app AND public_id::text=:id AND NOT temporary FOR UPDATE"""),
+                    {"app": aid, "id": rotation[0]},
+                )
+            ).first()
+            if not old:
+                raise HTTPException(404)
+            if old.rotated_at or old.revoked_at or old.expired:
+                raise HTTPException(409)
+            args.update(
+                label=old.label,
+                scopes=old.scopes,
+                models=old.model_limit or allowed,
+                expires=old.expires_at,
+                cap=old.max_requests,
+                root=old.root,
+            )
+            await s.execute(
+                text("""UPDATE config.api_keys SET rotated_at=clock_timestamp(),
+                expires_at=least(expires_at,clock_timestamp()+make_interval(secs=>:seconds))
+                WHERE application_id=:app AND public_id::text=:id"""),
+                {"app": aid, "id": rotation[0], "seconds": rotation[1]},
+            )
         kid = await s.scalar(
-            text("""INSERT INTO config.api_keys(key_hash,application_id,label,temporary,issued_by,expires_at)
-            VALUES (:h,:app,:label,:temporary,:issuer,CASE WHEN :temporary THEN now()+interval '6 minutes' END) RETURNING public_id"""),
+            text("""INSERT INTO config.api_keys(key_hash,application_id,label,temporary,issued_by,
+            expires_at,prefix,scopes,model_limit,max_requests,quota_root)
+            VALUES(:h,:app,:label,:temporary,:issuer,CASE WHEN :temporary THEN now()+interval '6 minutes'
+            ELSE CAST(:expires AS timestamptz) END,:prefix,:scopes,:models,:cap,:root) RETURNING public_id"""),
             args,
         )
         await s.execute(
             text("""INSERT INTO config.api_key_permissions(key_hash,model_id,priority)
-            SELECT :h,model_id,priority FROM config.app_models WHERE application_id=:app"""),
+            SELECT :h,model_id,priority FROM config.app_models WHERE application_id=:app AND model_id=ANY(CAST(:models AS text[]))"""),
             args,
         )
     return {"id": str(kid), "key": key}
 
 
 @router.post("/apps/{aid}/keys")
-async def new_key(request: Request, aid: str, body: Label) -> dict[str, str]:
-    return await issue(request, aid, body.name)
+async def new_key(request: Request, aid: str, body: KeySpec) -> dict[str, str]:
+    return await issue(request, aid, body.name, spec=body)
+
+
+@router.post("/apps/{aid}/keys/{kid}/rotate")
+async def rotate(
+    request: Request, aid: str, kid: str, body: Rotation
+) -> dict[str, str]:
+    return await issue(request, aid, "rotation", rotation=(kid, body.overlap_seconds))
 
 
 @router.delete("/apps/{aid}/keys/{kid}")
@@ -263,8 +350,10 @@ async def revoke(request: Request, aid: str, kid: str) -> dict[str, bool]:
 @router.get("/apps/{aid}/overview")
 async def overview(request: Request, aid: str) -> dict[str, Any]:
     queries = {
-        "keys": """SELECT public_id AS id,label AS name,created_at,revoked_at FROM config.api_keys
-            WHERE application_id=:app AND NOT temporary ORDER BY created_at DESC""",
+        "keys": """SELECT k.public_id AS id,k.label AS name,k.created_at,k.revoked_at,k.prefix,k.scopes,k.model_limit AS models,
+            k.last_used_at,k.rotated_at,k.expires_at,k.max_requests,r.requests_used FROM config.api_keys k
+            JOIN config.api_keys r ON r.public_id=coalesce(k.quota_root,k.public_id) AND r.application_id=k.application_id
+            WHERE k.application_id=:app AND NOT k.temporary ORDER BY k.created_at DESC""",
         "requests": """SELECT id,created_at,requested_model,model_id,status,latency_ms,input_tokens,output_tokens,reason
             FROM operational.requests WHERE application_id=:app ORDER BY created_at DESC,id DESC LIMIT 50""",
         "usage": """SELECT (created_at AT TIME ZONE 'UTC')::date AS day,count(*) AS requests FROM operational.requests

@@ -55,6 +55,7 @@
       if(url==='/password') throw Error('Check your current password and choose a valid new password.')
       throw Error('Check the code or owner secret and password length. Ask your operator if the code has expired.')
     }
+    if(!r.ok&&url.endsWith('/rotate')&&r.status===409)throw Error('This key expired, was revoked or already rotated. Refresh the key list.')
     if(!r.ok && url.startsWith('/invitations'))throw Error('Check the email, invitation code and your permissions. Existing members cannot join twice.')
     if(!r.ok && r.status===409 && ['/workspaces','/apps'].includes(url))throw Error('Check the workspace selection, resource limits and application name.')
     if (!r.ok && r.status===409 && url.endsWith('/runs')) throw Error('A benchmark is already running for this application.')
@@ -301,8 +302,21 @@
     if (!data.keys.length) $('#keyList').append(make('p','No gateway keys yet. Generate a key for '+a.name+'.'))
     for (const k of data.keys) {
       const row=make('div',null,'row')
-      row.append(make('div',k.name),make('small',k.revoked_at?'Revoked':'Active'))
-      if (!k.revoked_at) row.append(action('Revoke',async () => {
+      const info=make('div'),expired=k.expires_at&&Date.parse(k.expires_at)<=Date.now()
+      const status=k.revoked_at?'Revoked':expired?'Expired':k.rotated_at?'Retiring':k.max_requests&&k.requests_used>=k.max_requests?'Quota reached':'Active'
+      info.append(make('strong',k.name+' · '+status),make('small',(k.prefix?k.prefix+'…':'Legacy')+' · '+k.scopes.join(', ')))
+      if(k.scopes.includes('inference'))info.append(make('small',(k.models?.join(', ')||'Application models')+' · '+k.requests_used+' / '+(k.max_requests??'∞')+' requests'))
+      info.append(make('small','Last used '+(k.last_used_at?new Date(k.last_used_at).toLocaleString():'—')+' · '+(k.expires_at?'Expires '+new Date(k.expires_at).toLocaleString():'No expiry')))
+      row.append(info)
+      if(!expired&&!k.revoked_at&&!k.rotated_at)row.append(action('Rotate',()=>{
+        rotating=k.id
+        $('#rotationTarget').textContent=a.name+' · '+k.name+' · '+(k.prefix||'Legacy')
+        $('#rotationForm').reset()
+        $('#rotationForm').hidden=false
+        $('#keyForm').hidden=$('#issued').hidden=true
+        $('#keyBox').showModal()
+      }))
+      if (!expired&&!k.revoked_at) row.append(action('Revoke',async () => {
         if (!confirm('Revoke '+k.name+' for '+a.name+'? Clients using this key will lose access.')) return
         await api('/apps/'+a.id+'/keys/'+k.id,'DELETE')
         if (active===a) await select(a)
@@ -350,25 +364,44 @@
     await reload(id)
     go('apps')
   })
+  let rotating
   function newKey() {
+    $('#rotationForm').hidden=true
+    $('#keyModels').replaceChildren(...active.models.map(m=>{
+      const label=make('label'),box=make('input')
+      box.type='checkbox'
+      box.value=m
+      box.defaultChecked=true
+      label.append(box,' '+m)
+      return label
+    }))
     $('#keyTarget').textContent='Application · '+active.name
     $('#keyForm').reset()
     $('#keyForm').hidden=false
     $('#issued').hidden=true
     $('#keyBox').showModal()
   }
-  submit('#keyForm',async()=>{
+  async function revealKey(path,body){
     const a=active
-    const result=await api('/apps/'+a.id+'/keys','POST',{name:$('#keyName').value})
+    const result=await api('/apps/'+a.id+'/keys'+path,'POST',body)
     if ($('#keyBox').open) {
       $('#keyValue').textContent=result.key
       $('#apiUrl').textContent=location.origin+'/v1/chat/completions'
-      $('#keyForm').hidden=true
+      $('#keyForm').hidden=$('#rotationForm').hidden=true
       $('#issued').hidden=false
     }
     await select(a)
+  }
+  submit('#keyForm',async()=>{
+    const scopes=Array.from(all('#keyScopes input:checked'),i=>i.value)
+    const models=Array.from(all('#keyModels input:checked'),i=>i.value)
+    if(!scopes.length||!models.length)throw Error('Select access and at least one model.')
+    const expires=$('#keyExpiry').value
+    if(expires&&Date.parse(expires)<=Date.now())throw Error('Choose a future expiry.')
+    await revealKey('',{name:$('#keyName').value,scopes,models,expires_at:expires?new Date(expires).toISOString():null,max_requests:$('#keyLimit').valueAsNumber||null})
   })
-  $('#keyBox').oncancel=e=>{if($('#keyForm button').disabled)e.preventDefault()}
+  submit('#rotationForm',()=>revealKey('/'+rotating+'/rotate',{overlap_seconds:$('#overlapSeconds').valueAsNumber}))
+  $('#keyBox').oncancel=e=>{if($('#keyBox form button:disabled'))e.preventDefault()}
   submit('#playForm',async()=>{
     const a=active
     $('#answer').textContent='Running…'

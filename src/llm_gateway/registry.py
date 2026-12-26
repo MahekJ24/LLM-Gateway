@@ -20,6 +20,7 @@ class Grant:
     automatic: bool = False
     cross_provider: bool = False
     max_cost_micros: int | None = None
+    scopes: tuple[str, ...] = ("inference", "requests", "usage")
 
 
 @dataclass(frozen=True)
@@ -42,10 +43,10 @@ def digest(key: str) -> str:
 async def authenticate(session: AsyncSession, key: str) -> Grant | None:
     row = (
         await session.execute(
-            text("""SELECT a.id,policy,providers,automatic,cross_provider,max_cost_micros FROM config.api_keys k
+            text("""SELECT a.id,policy,providers,automatic,cross_provider,max_cost_micros,k.scopes FROM config.api_keys k
         JOIN config.applications a ON a.id=k.application_id
         WHERE key_hash=:hash AND revoked_at IS NULL
-        AND (expires_at IS NULL OR expires_at>now())"""),
+        AND (expires_at IS NULL OR expires_at>clock_timestamp())"""),
             {"hash": digest(key)},
         )
     ).first()
@@ -57,9 +58,51 @@ async def authenticate(session: AsyncSession, key: str) -> Grant | None:
             row.automatic,
             row.cross_provider,
             row.max_cost_micros,
+            tuple(row.scopes),
         )
         if row
         else None
+    )
+
+
+class ScopeDenied(PermissionError):
+    """A valid key is missing access to this report."""
+
+
+async def report_grant(session: AsyncSession, key: str, scope: str) -> Grant:
+    grant = await authenticate(session, key)
+    if not grant:
+        raise PermissionError
+    if scope not in grant.scopes:
+        raise ScopeDenied
+    if not await touch(session, key):
+        raise PermissionError
+    return grant
+
+
+async def touch(session: AsyncSession, key: str) -> bool:
+    return bool(
+        await session.scalar(
+            text("""UPDATE config.api_keys SET last_used_at=clock_timestamp()
+        WHERE key_hash=:hash AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>clock_timestamp())
+        RETURNING true"""),
+            {"hash": digest(key)},
+        )
+    )
+
+
+async def reserve_request(session: AsyncSession, key: str) -> bool:
+    # All generations contend on one row. Never hold this lock during inference.
+    return bool(
+        await session.scalar(
+            text("""UPDATE config.api_keys AS root
+        SET requests_used=root.requests_used+1 FROM config.api_keys AS k
+        WHERE k.key_hash=:hash AND root.application_id=k.application_id
+        AND root.public_id=coalesce(k.quota_root,k.public_id)
+        AND (root.max_requests IS NULL OR root.requests_used<root.max_requests)
+        RETURNING true"""),
+            {"hash": digest(key)},
+        )
     )
 
 
@@ -70,7 +113,9 @@ async def resolve(session: AsyncSession, key: str, selector: str) -> Model | Non
         FROM config.models m JOIN config.providers p ON p.id=m.provider
         JOIN config.api_key_permissions g ON g.model_id=m.id
         WHERE EXISTS (SELECT 1 FROM config.api_keys k JOIN config.applications a ON a.id=k.application_id
-        WHERE k.key_hash=g.key_hash AND (m.device_id IS NULL OR EXISTS
+        WHERE k.key_hash=g.key_hash AND (k.model_limit IS NULL OR m.id=ANY(k.model_limit))
+        AND (a.workspace_id IS NULL OR EXISTS(SELECT FROM config.app_models am WHERE am.application_id=a.id AND am.model_id=m.id))
+        AND (m.device_id IS NULL OR EXISTS
         (SELECT FROM config.devices d WHERE d.id=m.device_id AND d.workspace_id=a.workspace_id AND NOT d.revoked))
         AND (a.workspace_id IS NULL OR EXISTS (
         SELECT 1 FROM config.workspace_models w WHERE w.workspace_id=a.workspace_id AND w.model_id=m.id)))
@@ -214,9 +259,10 @@ async def revoke(factory: Factory, key: str) -> None:
 
 async def history(factory: Factory, key: str) -> list[dict[str, object]]:
     async with factory.begin() as s:
-        grant = await authenticate(s, key)
-        if grant is None:
-            raise ValueError("Invalid key")
+        try:
+            grant = await report_grant(s, key, "requests")
+        except PermissionError:
+            raise ValueError("Invalid key or scope") from None
         rows = await s.execute(
             text("""SELECT id,created_at,model_id,policy,strategy,blocked,status,reason,input_tokens,output_tokens,latency_ms
             FROM operational.requests WHERE application_id=:a ORDER BY created_at DESC,id DESC LIMIT 20"""),
@@ -268,7 +314,9 @@ async def ordered(session: AsyncSession, key: str) -> list[Model]:
     FROM config.api_key_permissions g JOIN config.models m ON m.id=g.model_id
     JOIN config.providers p ON p.id=m.provider
     WHERE EXISTS (SELECT 1 FROM config.api_keys k JOIN config.applications a ON a.id=k.application_id
-        WHERE k.key_hash=g.key_hash AND (m.device_id IS NULL OR EXISTS
+        WHERE k.key_hash=g.key_hash AND (k.model_limit IS NULL OR m.id=ANY(k.model_limit))
+        AND (a.workspace_id IS NULL OR EXISTS(SELECT FROM config.app_models am WHERE am.application_id=a.id AND am.model_id=m.id))
+        AND (m.device_id IS NULL OR EXISTS
         (SELECT FROM config.devices d WHERE d.id=m.device_id AND d.workspace_id=a.workspace_id AND NOT d.revoked))
         AND (a.workspace_id IS NULL OR EXISTS (
         SELECT 1 FROM config.workspace_models w WHERE w.workspace_id=a.workspace_id AND w.model_id=m.id)))

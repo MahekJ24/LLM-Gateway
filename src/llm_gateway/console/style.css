@@ -144,3 +144,9 @@ dialog form{min-width:0;grid-template-columns:minmax(0,1fr)}
 #inviteMember{align-items:end;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
 #teamPanel .row{flex-wrap:wrap}
 #teamCode{overflow-wrap:anywhere}
+#keyBox:has(#rotationForm button:disabled) .close{display:none}
+#keyList .row{flex-wrap:wrap}
+#keyList .row div{flex-basis:220px;overflow-wrap:anywhere}
+#keyList small{display:block;line-height:1.6}
+#keyScopes label,#keyModels label{display:flex;align-items:center;gap:8px;margin:5px 0;overflow-wrap:anywhere}
+#keyBox input[type=checkbox]{width:auto}

@@ -39,6 +39,7 @@ from . import (
 from .config import Settings
 from .contracts import ChatRequest, ChatResponse, ErrorResponse
 from .gateway import complete, unique_object
+from .registry import ScopeDenied
 from .reliability import Circuit
 from .routing import Rejected
 from .telemetry import Telemetry
@@ -111,7 +112,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="LLM Gateway",
-        description="Phase 6.3 · Workspace provider credentials",
+        description="Phase 6.4 · Application key governance",
         version="0.1.0",
         lifespan=lifespan,
     )
@@ -289,6 +290,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status=status,
                 model=model,
                 provider=provider,
+            )
+        except ScopeDenied:
+            return failure(
+                request,
+                403,
+                "insufficient_scope",
+                "Key lacks the required report scope",
             )
         except PermissionError:
             return failure(

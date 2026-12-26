@@ -1,5 +1,7 @@
 # Delivery roadmap
 
+[Phase 6.4 application keys](phases/phase-6.4.md) are available on the phase branch.
+
 [Phase 6.3 workspace credentials](phases/phase-6.3.md) are available on the phase branch.
 
 [Phase 6.2 workspaces and roles](phases/phase-6.2.md) are available on the phase branch.

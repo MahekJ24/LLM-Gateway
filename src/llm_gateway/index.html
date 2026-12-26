@@ -248,7 +248,22 @@
 <dialog id="keyBox" aria-label="New API key">
   <form id="keyForm"><h2>New API key</h2>
     <p id="keyTarget"></p><label>Key name<input id="keyName" maxlength="80" required placeholder="Django development"></label>
+    <fieldset id="keyScopes"><legend>Access</legend>
+      <label><input type="checkbox" value="inference" checked> Run inference</label>
+      <label><input type="checkbox" value="usage"> Read application usage</label>
+      <label><input type="checkbox" value="requests"> Read application request history</label>
+    </fieldset>
+    <fieldset><legend>Inference models</legend><div id="keyModels"></div></fieldset>
+    <label>Expires at · local time (optional)<input id="keyExpiry" type="datetime-local"></label>
+    <label>Lifetime inference requests (optional)<input id="keyLimit" type="number" min="1" max="1000000000000" placeholder="Unlimited"></label>
     <button>Generate key</button>
+  </form>
+  <form id="rotationForm" hidden>
+    <h2>Rotate gateway key</h2><p id="rotationTarget"></p>
+    <p>The replacement inherits access and expiry. Both keys share the remaining request allowance.</p>
+    <label>Keep the old key active for up to this many seconds<input type="number" id="overlapSeconds" min="0" max="86400" value="3600" required></label>
+    <p>Use 0 to retire it immediately. The original expiry still applies.</p>
+    <button>Generate replacement</button>
   </form>
   <div id="issued" hidden><h2>Save this key now</h2><p>It will only be displayed once. Store it in your application's secret manager.</p>
   <code id="keyValue"></code><p>Send it as a bearer token to</p><code id="apiUrl"></code></div>
