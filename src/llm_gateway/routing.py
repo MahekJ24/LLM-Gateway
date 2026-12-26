@@ -63,12 +63,7 @@ def check(
         return Rejected(403, "cost_limit")
     if isinstance(req.response_format, JsonOutput) and not model.structured:
         return Rejected(400, "unsupported_output")
-    # Conservative byte budget until provider tokenization is available.
-    budget = sum(len(m.content.encode()) + 8 for m in req.messages) + (
-        req.max_tokens or 1
-    )
-    if isinstance(req.response_format, JsonOutput):
-        budget += len(req.response_format.model_dump_json(by_alias=True).encode())
+    budget = token_budget(req, 1)
     if budget > model.context_limit:
         return Rejected(400, "context_limit")
     return None
@@ -103,3 +98,13 @@ def plan(
         if not fallback_enabled(req):
             break
     return eligible
+
+
+def token_budget(req: ChatRequest, default_output: int) -> int:
+    # Conservative byte budget until provider tokenization is available.
+    budget = sum(len(m.content.encode()) + 8 for m in req.messages) + (
+        req.max_tokens or default_output
+    )
+    if isinstance(req.response_format, JsonOutput):
+        budget += len(req.response_format.model_dump_json(by_alias=True).encode())
+    return budget

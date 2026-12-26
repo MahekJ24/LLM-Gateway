@@ -155,6 +155,7 @@ async def execute(
                             state.circuits,
                             state.telemetry,
                             state.links,
+                            state.redis,
                         )
                         value = score(case, response.choices[0].message.content)
                     except Rejected as exc:

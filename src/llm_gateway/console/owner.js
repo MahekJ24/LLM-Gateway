@@ -63,7 +63,7 @@
     if (!r.ok) throw Error(({
       401:'Check your owner secret.',403:'Access denied by the model or workspace policy.',
       400:'Check the model selection and routing policy.',404:'Application or key unavailable.',
-      409:'An application already uses this name.',429:'Provider rate limit reached.',
+      409:'An application already uses this name.',429:'A traffic limit or provider quota was reached.',
       503:'No permitted provider is available.'
     })[r.status] || 'Request failed ('+r.status+').')
     if (url.includes('/export?')) return r.blob()
@@ -219,7 +219,53 @@
       $('#pending').append(row)
     }
   }
+  let trafficTicket=0
+  const metricsForTraffic=['rpm','tpm','concurrency']
+  async function loadLimits(){
+    const ticket=++trafficTicket
+    $('#trafficForm').hidden=true
+    $('#trafficStatus').textContent='Loading limits…'
+    try{
+      const data=await api('/traffic/'+$('#trafficTarget').value)
+      if(ticket!==trafficTicket)return
+      for(const name of metricsForTraffic)$('#'+name).value=data[name]??''
+      $('#trafficStatus').textContent=''
+      $('#trafficForm').hidden=false
+    }catch{
+      if(ticket===trafficTicket)$('#trafficStatus').textContent='Could not load limits. Refresh to try again.'
+    }
+  }
+  function trafficTargets(keys){
+    if(!manager())return
+    const targets=[new Option('Workspace · '+me.workspace,'workspace/'+me.workspace_id)]
+    if(active)targets.push(new Option('Application · '+active.name,'application/'+active.id))
+    for(const key of keys){
+      if(!key.revoked_at&&!key.rotated_at&&(!key.expires_at||Date.parse(key.expires_at)>Date.now()))
+        targets.push(new Option('Key · '+key.name+' · '+(key.prefix||key.id.slice(0,8)),'key/'+key.id))
+    }
+    $('#trafficTarget').replaceChildren(...targets)
+    $('#trafficHint').hidden=true
+    $('#trafficPanel').hidden=false
+    loadLimits()
+  }
+  $('#trafficTarget').onchange=loadLimits
+  submit('#trafficForm',async()=>{
+    const target=$('#trafficTarget'),ticket=trafficTicket
+    const body=Object.fromEntries(metricsForTraffic.map(name=>[name,$('#'+name).valueAsNumber||null]))
+    $('#trafficStatus').textContent='Saving…'
+    target.disabled=true
+    try{
+      await api('/traffic/'+target.value,'PUT',body)
+      if(ticket===trafficTicket)$('#trafficStatus').textContent='Saved limits for '+target.selectedOptions[0].textContent
+    }catch{
+      if(ticket===trafficTicket)$('#trafficStatus').textContent='Could not save limits. Refresh and check your access.'
+    }finally{target.disabled=false}
+  })
   function clearData() {
+    trafficTicket++
+    $('#trafficPanel').hidden=true
+    $('#trafficHint').hidden=false
+    $('#trafficTarget').replaceChildren()
     $('#answer').textContent = $('#prompt').value = ''
     $('tbody').replaceChildren()
     $('#keyList').replaceChildren()
@@ -259,7 +305,7 @@
     const ticket = ++revision
     clearData()
     $('.toolbar').hidden = !a
-    if (!a) {navigate();return}
+    if (!a) {trafficTargets([]);navigate();return}
     $('#current').value = a.id
     const ids = a.models.filter(m => me.models.includes(m))
     $('#playModel').replaceChildren(...(a.automatic?['auto',...ids]:ids).map(id => new Option(id,id)))
@@ -273,6 +319,7 @@
     navigate()
     const data = await api('/apps/'+a.id+'/overview')
     if (ticket!==revision) return
+    trafficTargets(data.keys)
     const s=data.stats[0], t=data.tokens[0]
     const metrics=[
       [s.requests,'Last 24 hours'],
@@ -406,7 +453,7 @@
     const a=active
     $('#answer').textContent='Running…'
     try {
-      const r=await api('/apps/'+a.id+'/play','POST',{model:$('#playModel').value,messages:[{role:'user',content:$('#prompt').value}]})
+      const r=await api('/apps/'+a.id+'/play','POST',{model:$('#playModel').value,...($('#playMaxTokens').value?{max_tokens:$('#playMaxTokens').valueAsNumber}:{}),messages:[{role:'user',content:$('#prompt').value}]})
       if (active===a) {
         const prompt=$('#prompt').value
         await select(a)

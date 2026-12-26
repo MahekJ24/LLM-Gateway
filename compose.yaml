@@ -5,6 +5,17 @@ x-gateway: &gateway
     DATABASE_URL: postgresql+asyncpg://gateway:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db/gateway
 
 services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - trafficdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+    restart: unless-stopped
   db:
     image: postgres:17-alpine
     environment:
@@ -28,6 +39,7 @@ services:
   api:
     environment:
       DATABASE_URL: postgresql+asyncpg://gateway:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db/gateway
+      REDIS_URL: redis://redis:6379/0
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       CREDENTIAL_MASTER_KEY: ${CREDENTIAL_MASTER_KEY:-}
       MAX_OWNED_WORKSPACES: ${MAX_OWNED_WORKSPACES:-}
@@ -37,6 +49,8 @@ services:
       ATTEMPT_TIMEOUT: ${ATTEMPT_TIMEOUT:-90}
     <<: *gateway
     depends_on:
+      redis:
+        condition: service_healthy
       migrate:
         condition: service_completed_successfully
     ports:
@@ -45,3 +59,4 @@ services:
 
 volumes:
   pgdata:
+  trafficdata:

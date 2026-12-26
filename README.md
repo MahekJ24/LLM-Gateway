@@ -1,5 +1,7 @@
 # LLM Gateway
 
+[Phase 6.5 traffic controls](docs/phases/phase-6.5.md)
+
 [Phase 6.4 application key guide](docs/phases/phase-6.4.md)
 
 [Phase 6.3 Gemini credential guide](docs/phases/phase-6.3.md)

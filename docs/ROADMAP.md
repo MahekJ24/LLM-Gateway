@@ -1,5 +1,7 @@
 # Delivery roadmap
 
+[Phase 6.5 traffic controls](phases/phase-6.5.md) are available on the phase branch.
+
 [Phase 6.4 application keys](phases/phase-6.4.md) are available on the phase branch.
 
 [Phase 6.3 workspace credentials](phases/phase-6.3.md) are available on the phase branch.

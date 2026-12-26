@@ -9,6 +9,7 @@ from sqlalchemy.exc import ArgumentError
 class Settings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
     database_url: SecretStr
+    redis_url: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
     credential_master_key: SecretStr | None = None
 

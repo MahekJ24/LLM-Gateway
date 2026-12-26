@@ -85,6 +85,7 @@
     <h2>Test a request</h2>
     <form id="playForm">
       <label>Model<select id="playModel" required></select></label>
+      <label>Maximum output tokens (optional)<input id="playMaxTokens" type="number" min="1" placeholder="Model default"></label>
       <label>Prompt<textarea id="prompt" rows="5" required placeholder="Enter a synthetic test prompt"></textarea></label>
       <p id="playPolicy"></p>
       <button>Run request</button>
@@ -165,6 +166,24 @@
       <div class="row"><h2>Run history</h2><button id="evalRefresh" class="quiet">Refresh</button></div>
       <div id="evalHistory"></div>
     </div>
+  </article>
+  <article data-view="keys" hidden>
+    <section id="trafficPanel" hidden>
+      <h2>Traffic limits</h2>
+      <p>Every applicable limit must allow the request. Rotated keys share limits. Leave a field blank to remove that limit at this level.</p>
+      <label>Apply to<select id="trafficTarget"></select></label>
+      <form id="trafficForm" hidden>
+        <div class="trafficFields">
+          <label>Requests / minute<input type="number" id="rpm" min="1" max="1000000000" placeholder="Unlimited"></label>
+          <label>Tokens / minute<input type="number" id="tpm" min="1" max="1000000000" placeholder="Unlimited"></label>
+          <label>Concurrent requests<input type="number" id="concurrency" min="1" max="1000000" placeholder="Unlimited"></label>
+        </div>
+        <p>Token estimates include input and the requested output cap. Without max_tokens, the gateway reserves the full model context.</p>
+        <button>Save limits</button>
+      </form>
+      <small id="trafficStatus" role="status"></small>
+    </section>
+    <div id="trafficHint">Workspace owners and admins can manage traffic limits here.</div>
   </article>
   <article data-view="keys" hidden>
     <h2>Gateway keys</h2><div id="keyList">Sign in to issue and revoke application keys.</div>

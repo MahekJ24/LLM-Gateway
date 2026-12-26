@@ -150,3 +150,9 @@ dialog form{min-width:0;grid-template-columns:minmax(0,1fr)}
 #keyList small{display:block;line-height:1.6}
 #keyScopes label,#keyModels label{display:flex;align-items:center;gap:8px;margin:5px 0;overflow-wrap:anywhere}
 #keyBox input[type=checkbox]{width:auto}
+#trafficPanel{display:grid;gap:14px}
+#trafficPanel p{margin:0}
+#trafficPanel select{display:block;width:100%;margin-top:6px}
+.trafficFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:12px}
+#trafficForm button{justify-self:start}
+#trafficStatus{color:var(--accent)}

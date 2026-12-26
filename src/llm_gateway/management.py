@@ -16,6 +16,7 @@ from .contracts import ChatRequest
 from .gateway import complete
 from .routing import Rejected
 from .tenancy import TEMPLATES, Entitlements, authorize, token_hash
+from .traffic import Limits
 
 router = APIRouter(prefix="/manage", tags=["Workspace"])
 
@@ -399,6 +400,7 @@ async def play(request: Request, aid: str, body: ChatRequest) -> Any:
             state.circuits,
             state.telemetry,
             state.links,
+            state.redis,
         )
     except Rejected as exc:
         raise HTTPException(exc.status, exc.code) from None
@@ -412,3 +414,51 @@ async def play(request: Request, aid: str, body: ChatRequest) -> Any:
                 text("DELETE FROM config.api_keys WHERE key_hash=:h AND temporary"),
                 {"h": registry.digest(issued["key"])},
             )
+
+
+TrafficLevel = Literal["workspace", "application", "key"]
+
+
+async def traffic_policy(
+    request: Request, level: TrafficLevel, target: str, body: Limits | None
+) -> Limits:
+    async with request.app.state.sessions.begin() as s:
+        ws = await authorize(s, request, minimum="admin")
+        table, clause = {
+            "workspace": ("workspaces", "id=:target AND id=:ws"),
+            "application": ("applications", "id=:target AND workspace_id=:ws"),
+            "key": (
+                "api_keys",
+                """public_id=(SELECT coalesce(k.quota_root,k.public_id)
+                FROM config.api_keys k JOIN config.applications a ON a.id=k.application_id
+                WHERE k.public_id::text=:target AND a.workspace_id=:ws AND NOT k.temporary)""",
+            ),
+        }[level]
+        args = {"target": target, "ws": ws}
+        if body is None:
+            query = "SELECT traffic FROM config." + table + " WHERE " + clause
+        else:
+            args["policy"] = body.model_dump_json(exclude_none=True)
+            query = (
+                "UPDATE config."
+                + table
+                + " SET traffic=CAST(:policy AS jsonb) WHERE "
+                + clause
+                + " RETURNING traffic"
+            )
+        value = await s.scalar(text(query), args)
+        if value is None:
+            raise HTTPException(404)
+        return Limits.model_validate(value)
+
+
+@router.get("/traffic/{level}/{target}")
+async def read_traffic(request: Request, level: TrafficLevel, target: str) -> Limits:
+    return await traffic_policy(request, level, target, None)
+
+
+@router.put("/traffic/{level}/{target}")
+async def write_traffic(
+    request: Request, level: TrafficLevel, target: str, body: Limits
+) -> Limits:
+    return await traffic_policy(request, level, target, body)

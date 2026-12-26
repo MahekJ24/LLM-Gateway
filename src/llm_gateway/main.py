@@ -24,6 +24,7 @@ from prometheus_client import (
     Gauge,
     generate_latest,
 )
+from redis.asyncio import Redis
 from starlette.exceptions import HTTPException
 
 from . import (
@@ -88,6 +89,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
         app.state.hash_slots = CapacityLimiter(2)
         app.state.engine = engine
+        app.state.redis = (
+            Redis.from_url(
+                config.redis_url.get_secret_value(),
+                socket_timeout=0.75,
+                socket_connect_timeout=0.5,
+            )
+            if config.redis_url
+            else None
+        )
         app.state.sessions = db.session_factory(engine)
         try:
             mounts = {}
@@ -108,11 +118,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 app.state.client = client
                 yield
         finally:
+            if app.state.redis is not None:
+                await app.state.redis.aclose()
             await engine.dispose()
 
     app = FastAPI(
         title="LLM Gateway",
-        description="Phase 6.4 · Application key governance",
+        description="Phase 6.5 · Distributed traffic limits",
         version="0.1.0",
         lifespan=lifespan,
     )
@@ -189,6 +201,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         reason = "schema_mismatch"
         try:
             async with asyncio.timeout(5):
+                if app.state.redis is not None:
+                    await app.state.redis.ping()
                 if await db.ready(app.state.engine):
                     return JSONResponse({"status": "ready", "revision": db.HEAD})
         except Exception as exc:  # noqa: BLE001 - sanitize failures at the HTTP boundary
@@ -253,6 +267,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 app.state.circuits,
                 telemetry,
                 app.state.links,
+                app.state.redis,
             )
         except Rejected as exc:
             return failure(

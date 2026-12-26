@@ -7,10 +7,11 @@ import time
 from typing import Any
 
 import httpx
+from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import accounting, credentials, providers, registry
+from . import accounting, credentials, providers, registry, traffic
 from .config import Settings
 from .contracts import ChatRequest, ChatResponse, JsonOutput, StringProperty
 from .hub import Link
@@ -21,6 +22,7 @@ from .routing import (
     effective_policy,
     fallback_enabled,
     plan,
+    token_budget,
 )
 from .telemetry import Telemetry
 
@@ -62,7 +64,11 @@ def valid_output(req: ChatRequest, content: str) -> bool:
 
 
 async def begin(
-    factory: registry.Factory, key: str, req: ChatRequest, rid: str
+    factory: registry.Factory,
+    key: str,
+    req: ChatRequest,
+    rid: str,
+    lease: traffic.Lease,
 ) -> tuple[list[registry.Model], registry.Grant]:
     async with factory.begin() as s:
         grant = await registry.authenticate(s, key)
@@ -86,10 +92,23 @@ async def begin(
         elif auto and not routes:
             error = Rejected(403, "no_eligible_model")
         if not error:
-            if not await registry.reserve_request(s, key):
-                error = Rejected(429, "key_quota_exhausted")
-            elif not await registry.touch(s, key):
-                raise Rejected(401, "invalid_key")
+            # Reserve for the largest eligible context when output is unbounded.
+            try:
+                tokens = (
+                    token_budget(req, 1)
+                    if req.max_tokens
+                    else max(m.context_limit for m in routes)
+                )
+                # Roll back the lifetime debit on Redis denial, while retaining
+                # the outer request audit record. An exhausted key spends no RPM.
+                async with s.begin_nested():
+                    if not await registry.reserve_request(s, key):
+                        raise Rejected(429, "key_quota_exhausted")
+                    if not await registry.touch(s, key):
+                        raise Rejected(401, "invalid_key")
+                    await lease.acquire(await traffic.rules(s, key), tokens)
+            except Rejected as exc:
+                error = exc
         blocked = []
         if fallback_enabled(req):
             for candidate in models:
@@ -168,10 +187,32 @@ async def complete(
     circuits: dict[str, Circuit],
     telemetry: Telemetry,
     links: dict[str, Link] | None = None,
+    redis: Redis | None = None,
+) -> ChatResponse:
+    lease = traffic.Lease(redis)
+    try:
+        return await dispatch(
+            factory, client, settings, req, key, rid, circuits, telemetry, links, lease
+        )
+    finally:
+        await lease.release()
+
+
+async def dispatch(
+    factory: registry.Factory,
+    client: httpx.AsyncClient,
+    settings: Settings,
+    req: ChatRequest,
+    key: str,
+    rid: str,
+    circuits: dict[str, Circuit],
+    telemetry: Telemetry,
+    links: dict[str, Link] | None,
+    lease: traffic.Lease,
 ) -> ChatResponse:
     start = time.monotonic()
     try:
-        routes, grant = await begin(factory, key, req, rid)
+        routes, grant = await begin(factory, key, req, rid, lease)
     except (SQLAlchemyError, OSError, TimeoutError):
         raise Rejected(503, "database_unavailable") from None
     deadline = start + settings.request_timeout
@@ -196,6 +237,18 @@ async def complete(
                     denial = "revalidation_failed"
                 elif time.monotonic() >= deadline:
                     denial = "deadline_exceeded"
+                traffic_error = None
+                if number and not denial:
+                    try:
+                        tokens = (
+                            token_budget(req, 1)
+                            if req.max_tokens
+                            else model.context_limit
+                        )
+                        await lease.acquire(await traffic.rules(session, key), tokens)
+                    except Rejected as exc:
+                        traffic_error = exc
+                        denial = exc.code
                 attempt_settings = settings
                 if not denial and model.provider == "gemini":
                     attempt_settings, circuit = await credentials.for_attempt(
@@ -211,6 +264,8 @@ async def complete(
                         else "no_permitted_fallback"
                     )
                     status = 504 if failure == "deadline_exceeded" else 503
+                    if traffic_error:
+                        failure, status = traffic_error.code, traffic_error.status
                     await session.execute(
                         text("""UPDATE operational.requests SET
                     blocked=array_append(blocked,:denial),status=:status,reason=:reason,
