@@ -29,6 +29,7 @@ from starlette.exceptions import HTTPException
 
 from . import (
     accounting,
+    budgets,
     credentials,
     db,
     devices,
@@ -124,12 +125,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="LLM Gateway",
-        description="Phase 6.5 · Distributed traffic limits",
+        description="Phase 6.6 · Provider budgets",
         version="0.1.0",
         lifespan=lifespan,
     )
 
     app.include_router(management.router)
+    app.include_router(budgets.router)
     app.include_router(identity.router)
     app.include_router(workspaces.router)
     app.include_router(credentials.router)

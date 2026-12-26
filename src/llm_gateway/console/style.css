@@ -156,3 +156,12 @@ dialog form{min-width:0;grid-template-columns:minmax(0,1fr)}
 .trafficFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:12px}
 #trafficForm button{justify-self:start}
 #trafficStatus{color:var(--accent)}
+#budgetPanel{display:grid;gap:14px}
+#budgetPanel p{margin:0}
+#budgetPanel select{display:block;width:100%;margin-top:6px}
+#budgetAlerts label{display:inline-flex;align-items:center;gap:6px;margin-right:16px}
+#budgetForm button{justify-self:start}
+#budgetStatus,.budgetAlert{color:var(--accent)}
+#unconfirmed .row{flex-wrap:wrap;overflow-wrap:anywhere}
+#unconfirmed .row div{flex-basis:220px}
+#unconfirmed input{max-width:140px}

@@ -168,6 +168,36 @@
     </div>
   </article>
   <article data-view="keys" hidden>
+    <section id="budgetPanel" hidden>
+      <h2>Provider budgets</h2>
+      <p>Monthly Gemini spend in USD · resets on the first day of each month at 00:00 UTC. Device and mock requests do not count.</p>
+      <label>Budget for<select id="budgetTarget"></select></label>
+      <form id="budgetForm" hidden>
+        <div class="trafficFields">
+          <label>Enforcement<select id="budgetMode">
+            <option value="disabled">Disabled</option>
+            <option value="soft">Soft · alerts only</option>
+            <option value="hard">Hard · block over limit</option>
+            <option value="hybrid">Hybrid · alert and block</option>
+          </select></label>
+          <label>Monthly limit (USD)<input id="budgetAmount" inputmode="decimal" placeholder="25.00" maxlength="25"></label>
+        </div>
+        <fieldset id="budgetAlerts"><legend>Alert when estimated spend reaches</legend>
+          <label><input type="checkbox" value="50"> 50%</label>
+          <label><input type="checkbox" value="80"> 80%</label>
+          <label><input type="checkbox" value="90"> 90%</label>
+          <label><input type="checkbox" value="100"> 100%</label>
+        </fieldset>
+        <p>Hard and hybrid budgets require pricing and an output token cap. Limits apply to estimates. Your provider invoice may differ.</p>
+        <button>Save budget</button>
+      </form>
+      <small id="budgetStatus" role="status"></small>
+      <div id="budgetSummary"></div>
+      <div id="unconfirmed"></div>
+    </section>
+    <p id="budgetHint">Workspace owners and admins can manage provider budgets here.</p>
+  </article>
+  <article data-view="keys" hidden>
     <section id="trafficPanel" hidden>
       <h2>Traffic limits</h2>
       <p>Every applicable limit must allow the request. Rotated keys share limits. Leave a field blank to remove that limit at this level.</p>

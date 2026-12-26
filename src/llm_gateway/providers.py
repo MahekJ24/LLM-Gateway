@@ -161,13 +161,21 @@ async def gemini(
     if not finish:
         raise ProviderFailure("provider_blocked")
     usage = data.get("usageMetadata", {})
+    output = usage.get("candidatesTokenCount")
+    thoughts = usage.get("thoughtsTokenCount", 0)
+    if type(thoughts) is not int or thoughts < 0:
+        raise ProviderFailure("provider_protocol")
+    if output is not None:
+        if type(output) is not int or output < 0:
+            raise ProviderFailure("provider_protocol")
+        output += thoughts
     content = "".join(
         p["text"] for p in result["content"]["parts"] if not p.get("thought")
     )
     return Completion(
         content,
         usage.get("promptTokenCount"),
-        usage.get("candidatesTokenCount"),
+        output,
         finish,
     )
 

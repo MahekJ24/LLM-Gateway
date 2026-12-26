@@ -55,6 +55,7 @@
       if(url==='/password') throw Error('Check your current password and choose a valid new password.')
       throw Error('Check the code or owner secret and password length. Ask your operator if the code has expired.')
     }
+    if(!r.ok&&url.startsWith('/budgets/reconcile/'))throw Error('Charge unavailable or already settled. Refresh your budget.')
     if(!r.ok&&url.endsWith('/rotate')&&r.status===409)throw Error('This key expired, was revoked or already rotated. Refresh the key list.')
     if(!r.ok && url.startsWith('/invitations'))throw Error('Check the email, invitation code and your permissions. Existing members cannot join twice.')
     if(!r.ok && r.status===409 && ['/workspaces','/apps'].includes(url))throw Error('Check the workspace selection, resource limits and application name.')
@@ -63,7 +64,7 @@
     if (!r.ok) throw Error(({
       401:'Check your owner secret.',403:'Access denied by the model or workspace policy.',
       400:'Check the model selection and routing policy.',404:'Application or key unavailable.',
-      409:'An application already uses this name.',429:'A traffic limit or provider quota was reached.',
+      409:'An application already uses this name.',429:'Traffic, quota or spending limit reached. Check pricing and the output cap.',
       503:'No permitted provider is available.'
     })[r.status] || 'Request failed ('+r.status+').')
     if (url.includes('/export?')) return r.blob()
@@ -219,6 +220,88 @@
       $('#pending').append(row)
     }
   }
+  let budgetTicket=0
+  function budgetTargets(keys){
+    const choices=[new Option('Workspace · '+me.workspace,'workspace/'+me.workspace_id)]
+    if(active)choices.push(new Option('Application · '+active.name,'application/'+active.id))
+    for(const key of keys){
+      choices.push(new Option('Key · '+key.name+' · '+(key.prefix||key.id.slice(0,8))+(key.rotated_at||key.revoked_at?' · historical':''),'key/'+key.id))
+    }
+    $('#budgetTarget').replaceChildren(...choices)
+    $('#budgetHint').hidden=true
+    $('#budgetPanel').hidden=false
+    loadBudget()
+  }
+  function budgetMode(){
+    const mode=$('#budgetMode').value
+    $('#budgetAlerts').hidden=!['soft','hybrid'].includes(mode)
+    $('#budgetAmount').disabled=mode==='disabled'
+  }
+  $('#budgetMode').onchange=budgetMode
+  const money=value=>'$'+Number(value).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:12})
+  function showBudget(data){
+    $('#budgetMode').value=data.mode
+    $('#budgetAmount').value=Number(data.limit_usd)===0?'':data.limit_usd.replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'')
+    for(const item of all('#budgetAlerts input'))item.checked=data.thresholds.includes(Number(item.value))
+    budgetMode()
+    $('#budgetForm').hidden=false
+    const summary=$('#budgetSummary')
+    summary.replaceChildren(make('strong',money(data.spent_usd)+' estimated spend · '+money(data.reserved_usd)+' reserved'))
+    if(data.unknown)summary.append(make('p','Unpriced or unbounded holds this month · '+data.unknown))
+    if(data.alerts.length)summary.append(make('p','Thresholds reached this month · '+data.alerts.join('% · ')+'%','budgetAlert'))
+    const list=$('#unconfirmed')
+    list.replaceChildren()
+    if(data.pending.length)list.append(make('h3','Charges to verify · all months'),make('p','Check the provider record before entering the confirmed charge in USD. Enter 0 only if no charge was incurred. Settlement is final.'))
+    for(const hold of data.pending){
+      const row=make('div',null,'row'),info=make('div'),input=make('input')
+      input.placeholder='USD'
+      input.setAttribute('aria-label','Verified USD for '+hold.request_id)
+      input.inputMode='decimal'
+      info.append(make('strong',hold.model_id+' · '+new Date(hold.created_at).toLocaleString()),make('p','Request '+hold.request_id+' · attempt '+hold.attempt_number+' · held '+(hold.held_usd==null?'unknown':money(hold.held_usd))))
+      const ticket=budgetTicket
+      row.append(info,input,action('Settle',async()=>{
+        const actual_usd=input.value.trim()
+        if(!validMoney(actual_usd))throw Error('Enter the confirmed amount in USD.')
+        if(!confirm('Record $'+actual_usd+' for this attempt across all affected budgets?'))return
+        await api('/budgets/reconcile/'+hold.id,'POST',{actual_usd})
+        if(ticket===budgetTicket)await loadBudget()
+      }))
+      list.append(row)
+    }
+  }
+  const validMoney=value=>/^(0|[1-9][0-9]{0,11})(\.[0-9]{1,12})?$/.test(value)
+  async function loadBudget(){
+    const ticket=++budgetTicket
+    $('#budgetStatus').textContent='Loading budget…'
+    $('#budgetForm').hidden=true
+    $('#budgetSummary').replaceChildren()
+    $('#unconfirmed').replaceChildren()
+    try{
+      const data=await api('/budgets/'+$('#budgetTarget').value)
+      if(ticket!==budgetTicket)return
+      showBudget(data)
+      $('#budgetStatus').textContent=''
+    }catch{
+      if(ticket===budgetTicket)$('#budgetStatus').textContent='Unable to load this budget.'
+    }
+  }
+  $('#budgetTarget').onchange=loadBudget
+  submit('#budgetForm',async()=>{
+    const mode=$('#budgetMode').value,target=$('#budgetTarget'),ticket=budgetTicket
+    const limit_usd=mode==='disabled'?'0':$('#budgetAmount').value.trim()
+    if(!validMoney(limit_usd)||(mode!=='disabled'&&!Number(limit_usd)))throw Error('Enter a positive USD limit with up to 12 decimal places.')
+    const thresholds=Array.from(all('#budgetAlerts input:checked'),i=>Number(i.value))
+    target.disabled=true
+    $('#budgetStatus').textContent='Saving…'
+    try{
+      const data=await api('/budgets/'+target.value,'PUT',{mode,limit_usd,thresholds})
+      if(ticket!==budgetTicket)return
+      showBudget(data)
+      $('#budgetStatus').textContent='Saved budget for '+target.selectedOptions[0].textContent
+    }catch{
+      if(ticket===budgetTicket)$('#budgetStatus').textContent='Unable to save this budget. Refresh and check your access.'
+    }finally{target.disabled=false}
+  })
   let trafficTicket=0
   const metricsForTraffic=['rpm','tpm','concurrency']
   async function loadLimits(){
@@ -237,6 +320,7 @@
   }
   function trafficTargets(keys){
     if(!manager())return
+    budgetTargets(keys)
     const targets=[new Option('Workspace · '+me.workspace,'workspace/'+me.workspace_id)]
     if(active)targets.push(new Option('Application · '+active.name,'application/'+active.id))
     for(const key of keys){
@@ -262,6 +346,10 @@
     }finally{target.disabled=false}
   })
   function clearData() {
+    budgetTicket++
+    $('#budgetPanel').hidden=true
+    $('#budgetHint').hidden=false
+    for(const id of ['budgetSummary','unconfirmed','budgetTarget'])$('#'+id).replaceChildren()
     trafficTicket++
     $('#trafficPanel').hidden=true
     $('#trafficHint').hidden=false

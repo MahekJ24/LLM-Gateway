@@ -4,6 +4,7 @@ import asyncio
 import json
 import math
 import time
+from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -11,7 +12,7 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import accounting, credentials, providers, registry, traffic
+from . import accounting, budgets, credentials, providers, registry, traffic
 from .config import Settings
 from .contracts import ChatRequest, ChatResponse, JsonOutput, StringProperty
 from .hub import Link
@@ -68,7 +69,6 @@ async def begin(
     key: str,
     req: ChatRequest,
     rid: str,
-    lease: traffic.Lease,
 ) -> tuple[list[registry.Model], registry.Grant]:
     async with factory.begin() as s:
         grant = await registry.authenticate(s, key)
@@ -91,24 +91,6 @@ async def begin(
             model = None
         elif auto and not routes:
             error = Rejected(403, "no_eligible_model")
-        if not error:
-            # Reserve for the largest eligible context when output is unbounded.
-            try:
-                tokens = (
-                    token_budget(req, 1)
-                    if req.max_tokens
-                    else max(m.context_limit for m in routes)
-                )
-                # Roll back the lifetime debit on Redis denial, while retaining
-                # the outer request audit record. An exhausted key spends no RPM.
-                async with s.begin_nested():
-                    if not await registry.reserve_request(s, key):
-                        raise Rejected(429, "key_quota_exhausted")
-                    if not await registry.touch(s, key):
-                        raise Rejected(401, "invalid_key")
-                    await lease.acquire(await traffic.rules(s, key), tokens)
-            except Rejected as exc:
-                error = exc
         blocked = []
         if fallback_enabled(req):
             for candidate in models:
@@ -150,6 +132,8 @@ async def finalize(factory: registry.Factory, values: dict[str, Any]) -> None:
     for attempt in range(2):
         try:
             async with asyncio.timeout(5), factory.begin() as s:
+                if values.get("reservation"):
+                    await budgets.settle(s, values["reservation"], values["charge"])
                 for table, predicate, latency in [
                     (
                         "request_attempts",
@@ -212,7 +196,7 @@ async def dispatch(
 ) -> ChatResponse:
     start = time.monotonic()
     try:
-        routes, grant = await begin(factory, key, req, rid, lease)
+        routes, grant = await begin(factory, key, req, rid)
     except (SQLAlchemyError, OSError, TimeoutError):
         raise Rejected(503, "database_unavailable") from None
     deadline = start + settings.request_timeout
@@ -237,18 +221,7 @@ async def dispatch(
                     denial = "revalidation_failed"
                 elif time.monotonic() >= deadline:
                     denial = "deadline_exceeded"
-                traffic_error = None
-                if number and not denial:
-                    try:
-                        tokens = (
-                            token_budget(req, 1)
-                            if req.max_tokens
-                            else model.context_limit
-                        )
-                        await lease.acquire(await traffic.rules(session, key), tokens)
-                    except Rejected as exc:
-                        traffic_error = exc
-                        denial = exc.code
+                admission_error = None
                 attempt_settings = settings
                 if not denial and model.provider == "gemini":
                     attempt_settings, circuit = await credentials.for_attempt(
@@ -256,6 +229,47 @@ async def dispatch(
                     )
                 if not denial and not circuit.acquire(time.monotonic()):
                     denial = "circuit_open"
+                reservation = None
+                if not denial:
+                    acquired = True
+                    generation = circuit.generation
+                    rates = (
+                        await session.execute(
+                            text(
+                                """SELECT version,input_rate,output_rate FROM config.pricing WHERE model_id=:m ORDER BY version DESC LIMIT 1"""
+                            ),
+                            {"m": model.id},
+                        )
+                    ).first()
+                    try:
+                        async with session.begin_nested():
+                            # Roll back quota and every hold if any admission check fails.
+                            if not number:
+                                if not await registry.reserve_request(session, key):
+                                    raise Rejected(429, "key_quota_exhausted")
+                                if not await registry.touch(session, key):
+                                    raise Rejected(401, "invalid_key")
+                            reservation = await budgets.reserve(
+                                session, key, req, model, rates, rid, number + 1
+                            )
+                            tokens = (
+                                token_budget(req, 1)
+                                if req.max_tokens
+                                else (
+                                    model.context_limit
+                                    if number
+                                    else max(m.context_limit for m in routes)
+                                )
+                            )
+                            await lease.acquire(
+                                await traffic.rules(session, key), tokens
+                            )
+                    except Rejected as exc:
+                        # No provider probe was dispatched.
+                        if circuit.generation == generation:
+                            circuit.probing = False
+                        admission_error = exc
+                        denial = exc.code
                 if denial:
                     skip = denial == "circuit_open" and bool(queue)
                     failure = (
@@ -264,8 +278,8 @@ async def dispatch(
                         else "no_permitted_fallback"
                     )
                     status = 504 if failure == "deadline_exceeded" else 503
-                    if traffic_error:
-                        failure, status = traffic_error.code, traffic_error.status
+                    if admission_error:
+                        failure, status = admission_error.code, admission_error.status
                     await session.execute(
                         text("""UPDATE operational.requests SET
                     blocked=array_append(blocked,:denial),status=:status,reason=:reason,
@@ -280,17 +294,7 @@ async def dispatch(
                         },
                     )
                 else:
-                    acquired = True
-                    generation = circuit.generation
                     number += 1
-                    rates = (
-                        await session.execute(
-                            text(
-                                """SELECT version,input_rate,output_rate FROM config.pricing WHERE model_id=:m ORDER BY version DESC LIMIT 1"""
-                            ),
-                            {"m": model.id},
-                        )
-                    ).first()
                     await session.execute(
                         text("""INSERT INTO operational.request_attempts
                     (request_id,attempt_number,model_id,pricing_version,device_id) VALUES (:id,:number,:model,:version,:device)"""),
@@ -417,6 +421,15 @@ async def dispatch(
                 "number": number,
                 "selected": model.id,
                 "cost": cost,
+                "reservation": reservation,
+                "charge": Decimal(0)
+                if remaining <= 0
+                or (
+                    error
+                    and error.code
+                    in {"provider_credentials", "unsupported_message_order"}
+                )
+                else cost,
                 "continuing": continuing,
                 "exhausted": exhausted,
                 "status": error.status if error else 200,
