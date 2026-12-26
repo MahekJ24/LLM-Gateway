@@ -1,5 +1,7 @@
 # Delivery roadmap
 
+[Phase 6.7 activity and audit history](phases/phase-6.7.md) are available on the phase branch.
+
 [Phase 6.6 provider budgets](phases/phase-6.6.md) are available on the phase branch.
 
 [Phase 6.5 traffic controls](phases/phase-6.5.md) are available on the phase branch.

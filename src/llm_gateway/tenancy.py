@@ -7,6 +7,7 @@ from fastapi import HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .audit import mutation
 from .registry import digest
 
 LEVEL = {"viewer": 0, "developer": 1, "admin": 2, "owner": 3}
@@ -74,7 +75,9 @@ def token_hash(request: Request) -> str:
     return digest(headers[0][7:])
 
 
-async def actor(s: AsyncSession, request: Request, minimum: Role = "viewer") -> Actor:
+async def actor(
+    s: AsyncSession, request: Request, minimum: Role = "viewer", *, track: bool = True
+) -> Actor:
     row = (
         await s.execute(
             text("""SELECT t.account_id,t.workspace_id,m.role,a.email FROM config.sessions t
@@ -91,6 +94,8 @@ async def actor(s: AsyncSession, request: Request, minimum: Role = "viewer") -> 
         raise HTTPException(409)
     if LEVEL[row.role] < LEVEL[minimum]:
         raise HTTPException(403)
+    if track:
+        await mutation(s, request, row.workspace_id, row.account_id, row.role)
     return Actor(row.account_id, row.workspace_id, row.role, row.email)
 
 
@@ -109,7 +114,9 @@ async def authorize(
     *,
     minimum: Role = "developer",
 ) -> str:
-    user = await actor(s, request, minimum)
+    user = await actor(
+        s, request, minimum, track=not getattr(request.state, "temporary_issue", False)
+    )
     request.state.actor = user
     await scope(s, user.ws)
     if app_id is not None and not await s.scalar(

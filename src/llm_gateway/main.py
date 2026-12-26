@@ -35,6 +35,7 @@ from . import (
     devices,
     evaluation,
     identity,
+    logs,
     management,
     workspaces,
 )
@@ -125,7 +126,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="LLM Gateway",
-        description="Phase 6.6 · Provider budgets",
+        description="Phase 6.7 · Activity and audit history",
         version="0.1.0",
         lifespan=lifespan,
     )
@@ -133,6 +134,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(management.router)
     app.include_router(budgets.router)
     app.include_router(identity.router)
+    app.include_router(logs.router)
     app.include_router(workspaces.router)
     app.include_router(credentials.router)
     app.include_router(devices.router)

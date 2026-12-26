@@ -317,6 +317,9 @@ async def report(request: Request, aid: str, run: str) -> dict[str, Any]:
         await authorize(s, request, aid)
         row = await evidence(s, aid, run)
         items = row["results"]
+        if request.state.actor.role == "developer":
+            for item in items:
+                item["estimated_usd"] = None
     return {
         **row,
         "results": items,

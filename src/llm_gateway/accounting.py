@@ -5,6 +5,7 @@ from decimal import Decimal, localcontext
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import registry
 
@@ -48,6 +49,33 @@ async def price(
             {"m": model_id, "i": input_rate, "o": output_rate},
         )
         return int(version)
+
+
+async def financial_access(s: AsyncSession, key: str) -> bool:
+    return bool(
+        await s.scalar(
+            text("""SELECT a.workspace_id IS NULL OR EXISTS(
+        SELECT FROM config.memberships m WHERE m.account_id=k.issued_by AND m.workspace_id=a.workspace_id
+        AND m.role IN ('owner','admin')) FROM config.api_keys k JOIN config.applications a ON a.id=k.application_id
+        WHERE k.key_hash=:h"""),
+            {"h": registry.digest(key)},
+        )
+    )
+
+
+def redact_costs(rows: list[dict[str, Any]]) -> None:
+    for row in rows:
+        for name in (
+            "estimated_usd",
+            "known_usd",
+            "pricing_version",
+            "pricing_versions",
+            "unknown_costs",
+        ):
+            if name in row:
+                row[name] = None
+        if "attempts" in row and isinstance(row["attempts"], list):
+            redact_costs(row["attempts"])
 
 
 async def explore(
@@ -126,6 +154,8 @@ async def explore(
         next_cursor = None
         if len(rows) > limit:
             next_cursor = items[-1]["created_at"].isoformat() + "|" + items[-1]["id"]
+        if not await financial_access(s, key):
+            redact_costs(items)
         return {"items": items, "next_cursor": next_cursor}
 
 
@@ -174,7 +204,10 @@ async def summary(
           ) q ON true ORDER BY 1 DESC,2"""),
             {"app": grant.app, "period": period},
         )
-        return [dict(row) for row in result.mappings()]
+        data = [dict(row) for row in result.mappings()]
+        if not await financial_access(s, key):
+            redact_costs(data)
+        return data
 
 
 async def daily(factory: registry.Factory, key: str) -> list[dict[str, Any]]:
@@ -188,4 +221,7 @@ async def daily(factory: registry.Factory, key: str) -> list[dict[str, Any]]:
             WHERE d.application_id=:app AND d.bucket=v.bucket AND d.sealed) ORDER BY 1 DESC"""),
             {"app": grant.app},
         )
-        return [{"bucket": r.bucket, **r.data} for r in rows]
+        data = [{"bucket": r.bucket, **r.data} for r in rows]
+        if not await financial_access(s, key):
+            redact_costs(data)
+        return data

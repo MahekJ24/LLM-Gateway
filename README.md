@@ -1,5 +1,7 @@
 # LLM Gateway
 
+[Phase 6.7 activity and audit guide](docs/phases/phase-6.7.md)
+
 [Phase 6.6 provider budgets](docs/phases/phase-6.6.md)
 
 [Phase 6.5 traffic controls](docs/phases/phase-6.5.md)

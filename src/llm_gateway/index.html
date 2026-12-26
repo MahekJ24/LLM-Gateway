@@ -21,6 +21,7 @@
     <a href="#devices">Devices</a>
     <a href="#evals">Evals</a>
     <a href="#keys">API keys</a>
+    <a href="#logs">Activity</a>
     <a href="#workspaces">Workspaces</a>
     <a href="#settings">Settings</a>
     <a href="#services">Services</a>
@@ -217,6 +218,16 @@
   </article>
   <article data-view="keys" hidden>
     <h2>Gateway keys</h2><div id="keyList">Sign in to issue and revoke application keys.</div>
+  </article>
+  <article data-view="logs" hidden>
+    <h2>Workspace activity</h2>
+    <section id="logPanel" hidden>
+      <div class="row"><label>Category <select id="logCategory"></select></label>
+      <button class="quiet" id="refreshLogs">Refresh</button>
+      <button id="exportLogs" hidden>Export current page</button></div>
+      <p id="logStatus" role="status"></p><div id="eventsList"></div>
+      <button id="moreLogs" hidden>Load older events</button>
+    </section>
   </article>
   <article data-view="settings" hidden>
     <section id="accountSecurity" hidden>

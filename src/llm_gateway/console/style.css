@@ -165,3 +165,4 @@ dialog form{min-width:0;grid-template-columns:minmax(0,1fr)}
 #unconfirmed .row{flex-wrap:wrap;overflow-wrap:anywhere}
 #unconfirmed .row div{flex-basis:220px}
 #unconfirmed input{max-width:140px}
+#logPanel .row{flex-wrap:wrap;overflow-wrap:anywhere}#eventsList small{font-family:var(--mono)}

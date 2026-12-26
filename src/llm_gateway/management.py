@@ -15,7 +15,7 @@ from . import registry
 from .contracts import ChatRequest
 from .gateway import complete
 from .routing import Rejected
-from .tenancy import TEMPLATES, Entitlements, authorize, token_hash
+from .tenancy import TEMPLATES, Entitlements, actor, authorize, token_hash
 from .traffic import Limits
 
 router = APIRouter(prefix="/manage", tags=["Workspace"])
@@ -87,6 +87,7 @@ async def create_owner(
 @router.post("/logout")
 async def logout(request: Request) -> dict[str, bool]:
     async with request.app.state.sessions.begin() as s:
+        await actor(s, request)
         await s.execute(
             text("DELETE FROM config.sessions WHERE token_hash=:h"),
             {"h": token_hash(request)},
@@ -243,7 +244,9 @@ async def issue(
     key = "gw_" + secrets.token_urlsafe(32)
     options = spec or KeySpec(name=label)
     async with request.app.state.sessions.begin() as s:
+        request.state.temporary_issue = temporary
         await authorize(s, request, aid)
+        request.state.temporary_issue = False
         allowed = list(
             await s.scalars(
                 text(
@@ -371,6 +374,12 @@ async def overview(request: Request, aid: str) -> dict[str, Any]:
     }
     async with request.app.state.sessions.begin() as s:
         await authorize(s, request, aid, minimum="viewer")
+        if request.state.actor.role == "developer":
+            queries["tokens"] = (
+                "SELECT tokens,unknown,NULL AS estimated_usd FROM ("
+                + queries["tokens"]
+                + ") t"
+            )
         if request.state.actor.role == "viewer":
             queries["keys"] = queries["requests"] = "SELECT 1 WHERE false"
             queries["tokens"] = (

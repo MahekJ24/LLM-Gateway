@@ -67,7 +67,7 @@
       409:'An application already uses this name.',429:'Traffic, quota or spending limit reached. Check pricing and the output cap.',
       503:'No permitted provider is available.'
     })[r.status] || 'Request failed ('+r.status+').')
-    if (url.includes('/export?')) return r.blob()
+    if (url.includes('/export?')&&!url.startsWith('/logs/')) return r.blob()
     return r.json()
   }
   function submit(selector,fn) {
@@ -774,7 +774,57 @@
     await api(geminiPath,'DELETE')
     await credentialStatus()
   })
+  let logTicket=0,logCursor=null
+  async function activity(more=false){
+    const ticket=++logTicket, category=$('#logCategory').value, list=$('#eventsList')
+    if(!more){list.replaceChildren();logCursor=null}
+    $('#moreLogs').hidden=true
+    $('#logStatus').textContent='Loading…'
+    const path='?category='+category+(logCursor?'&before='+encodeURIComponent(logCursor):'')
+    try{
+      const data=await api('/logs'+path)
+      if(ticket!==logTicket)return
+      for(const e of data.events){
+        const row=make('div',null,'row'),info=make('div')
+        if(category==='summary')info.append(make('strong',e.requests+' requests · '+e.failures+' failed in the last 24 hours'))
+        else{
+          info.append(make('strong',e.action||[e.strategy,e.model_id||'No model',e.reason,e.status||'Pending'].join(' · ')))
+          info.append(make('p',new Date(e.created_at).toLocaleString()+' · '+(e.actor_role?e.actor_role+' · '+e.actor_id:'Application · '+e.application_id)))
+          if(e.attempts?.length)info.append(make('p','Attempts · '+e.attempts.join(' → ')))
+          if(e.blocked?.length)info.append(make('p','Blocked · '+e.blocked.join(', ')))
+          info.append(make('small','Request · '+e.request_id+(e.target_id?' · Target · '+e.target_id:'')))
+        }
+        row.append(info);list.append(row)
+      }
+      logCursor=data.next
+      $('#moreLogs').hidden=!logCursor
+      $('#logStatus').textContent=list.children.length?'':'No activity visible in this category.'
+      $('#exportLogs').onclick=()=>task($('#exportLogs'),async()=>{
+        const payload=await api('/logs/export'+path)
+        if(ticket!==logTicket)return
+        const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}))
+        const link=make('a');link.href=url;link.download='activity.json';link.click()
+        setTimeout(()=>URL.revokeObjectURL(url),2000)
+      })
+      $('#exportLogs').hidden=me.role!=='owner'
+    }catch{if(ticket===logTicket)$('#logStatus').textContent='Unable to load activity. Refresh to check access.'}
+  }
+  $('#logCategory').onchange=()=>activity()
+  $('#refreshLogs').onclick=()=>activity()
+  $('#moreLogs').onclick=()=>activity(true)
   window.showWorkspace = view => {
+    logTicket++
+    $('#eventsList').replaceChildren()
+    $('#exportLogs').hidden=true
+    $('#logPanel').hidden=!me
+    if(view==='logs'&&me){
+      $('#subtitle').textContent=me.workspace+' · '+me.role
+      const categories=[['summary','Summary'],['security',me.role==='owner'?'Security':'My security']]
+      if(!readonly())categories.push(['operations','Operations'],['requests','Requests and routing'])
+      if(manager())categories.push(['audit','Administration'],['finance','Budget changes'])
+      $('#logCategory').replaceChildren(...categories.map(([key,label])=>new Option(label,key)))
+      activity()
+    }
     credentialRevision++
     $('#geminiPanel').hidden=true
     $('#geminiKey').value=''
@@ -810,7 +860,7 @@
       if (session) task($('#reloadDevices'),devices)
     }
     const cta=$('#newKey')
-    const protectedPage=['apps','play','keys','devices','evals','workspaces'].includes(view)
+    const protectedPage=['apps','play','keys','devices','evals','workspaces','logs'].includes(view)
     if (!session) {
       if (protectedPage) $('#subtitle').textContent='Sign in to manage your workspace'
       if (view==='apps') $('#appList').textContent='Register your application, choose models and set its routing policy.'

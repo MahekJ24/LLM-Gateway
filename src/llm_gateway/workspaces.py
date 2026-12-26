@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import SecretStr, field_validator
 from sqlalchemy import text
 
+from .audit import record
 from .management import Body, Label, normalize
 from .registry import digest
 from .tenancy import LEVEL, Entitlements, actor, token_hash
@@ -62,6 +63,7 @@ async def create(request: Request, body: Workspace) -> dict[str, str]:
                 text(query),
                 {"ws": wid, "n": body.name, "t": body.template, "u": user.uid},
             )
+        await record(s, request, wid, user.uid, "owner", "audit")
     return {"id": wid}
 
 
@@ -79,6 +81,13 @@ async def switch(request: Request, wid: str) -> dict[str, str]:
             {"ws": wid, "u": user.uid, "h": token_hash(request)},
         ):
             raise HTTPException(404)
+        role = await s.scalar(
+            text(
+                "SELECT role FROM config.memberships WHERE workspace_id=:ws AND account_id=:uid"
+            ),
+            {"ws": wid, "uid": user.uid},
+        )
+        await record(s, request, wid, user.uid, role, "security")
     return {"id": wid}
 
 
@@ -170,6 +179,9 @@ async def accept(request: Request, body: Accept) -> dict[str, str]:
             {"u": user.uid, "ws": invite_row.workspace_id, "role": invite_row.role},
         ):
             raise HTTPException(409)
+        await record(
+            s, request, invite_row.workspace_id, user.uid, invite_row.role, "audit"
+        )
     return {"id": invite_row.workspace_id}
 
 

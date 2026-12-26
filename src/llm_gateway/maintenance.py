@@ -149,3 +149,32 @@ async def expire(
             {"app": application_id, "n": limit},
         )
         return int(rows.scalar_one()) if dry_run else len(rows.all())
+
+
+async def prune_audit(
+    factory: Factory,
+    *,
+    workspace: str,
+    days: int = 90,
+    limit: int = 500,
+    apply: bool = False,
+) -> int:
+    if not 90 <= days <= 36500 or not 1 <= limit <= 1000:
+        raise ValueError("Invalid retention window or batch size")
+    async with factory.begin() as s:
+        batch = """SELECT id FROM operational.audit_events WHERE workspace_id=:ws
+        AND created_at<now()-make_interval(days=>:days) ORDER BY created_at,id LIMIT :limit"""
+        if apply:
+            await s.execute(text("SET LOCAL gateway.retention='apply'"))
+            batch = (
+                "DELETE FROM operational.audit_events WHERE id IN ("
+                + batch
+                + " FOR UPDATE SKIP LOCKED) RETURNING id"
+            )
+        return len(
+            (
+                await s.execute(
+                    text(batch), {"ws": workspace, "days": days, "limit": limit}
+                )
+            ).all()
+        )

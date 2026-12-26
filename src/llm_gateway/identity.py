@@ -13,6 +13,7 @@ from pydantic import Field, SecretStr, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .audit import account_event, record
 from .contracts import Wire
 from .management import Login, normalize
 from .registry import Factory, digest
@@ -94,6 +95,15 @@ async def set_enabled(factory: Factory, email: str, enabled: bool) -> None:
             {"e": email, "on": enabled},
         ):
             raise ValueError("Unknown account")
+        await s.execute(
+            text("""INSERT INTO operational.audit_events(workspace_id,actor_id,actor_role,category,action,request_id,target_id)
+        SELECT m.workspace_id,'operator','operator','audit',:action,:rid,a.id FROM config.memberships m JOIN config.accounts a ON a.id=m.account_id WHERE a.email=:e"""),
+            {
+                "action": "enable-account" if enabled else "disable-account",
+                "rid": uuid4().hex,
+                "e": email,
+            },
+        )
         await revoke_all(s, email)
 
 
@@ -163,6 +173,7 @@ async def redeem(request: Request, body: Redeem, purpose: str) -> dict[str, bool
                 ),
                 params,
             )
+        await account_event(s, request, body.email)
         await revoke_all(s, body.email)
     return {"ok": True}
 
@@ -202,6 +213,7 @@ async def enroll(request: Request, body: Enroll) -> dict[str, str]:
                 raise ValueError
         except ValueError:
             raise HTTPException(400) from None
+        await account_event(s, request, email)
         await revoke_all(s, email)
     return {"email": email}
 
@@ -275,6 +287,17 @@ async def login(request: Request, body: Login | Credentials) -> dict[str, str]:
             {"token": digest(token), "u": uid},
         ):
             raise HTTPException(401)
+        login_row = (
+            await s.execute(
+                text(
+                    """SELECT t.workspace_id,m.role FROM config.sessions t JOIN config.memberships m USING(workspace_id,account_id) WHERE token_hash=:h"""
+                ),
+                {"h": digest(token)},
+            )
+        ).one()
+        await record(
+            s, request, login_row.workspace_id, uid, login_row.role, "security"
+        )
     return {"token": token}
 
 
@@ -314,7 +337,7 @@ class Change(Wire):
 async def change(request: Request, body: Change) -> dict[str, bool]:
     factory: Factory = request.app.state.sessions
     async with factory.begin() as s:
-        await actor(s, request)
+        await actor(s, request, track=False)
         email = await s.scalar(
             text(
                 "SELECT email FROM config.accounts a JOIN config.sessions t ON t.account_id=a.id WHERE token_hash=:h AND password_hash IS NOT NULL"

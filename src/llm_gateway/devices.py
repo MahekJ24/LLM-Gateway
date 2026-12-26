@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisco
 from pydantic import SecretStr, field_validator
 from sqlalchemy import text
 
+from .audit import record
 from .gateway import unique_object
 from .hub import Hello, Link, Reply
 from .management import Body, Label
@@ -59,13 +60,19 @@ async def register(request: Request, body: Label) -> dict[str, str]:
 async def pair(request: Request, body: Pair) -> dict[str, str]:
     token = "device_" + secrets.token_urlsafe(32)
     async with request.app.state.sessions.begin() as s:
-        if not await s.scalar(
-            text(
-                """UPDATE config.devices SET pairing_hash=NULL,token_hash=:token WHERE pairing_hash=:h AND NOT revoked AND expires_at>clock_timestamp() RETURNING true"""
-            ),
-            {"h": digest(body.code.get_secret_value()), "token": digest(token)},
-        ):
+        row = (
+            await s.execute(
+                text(
+                    """UPDATE config.devices SET pairing_hash=NULL,token_hash=:token WHERE pairing_hash=:h AND NOT revoked AND expires_at>clock_timestamp() RETURNING id,workspace_id"""
+                ),
+                {"h": digest(body.code.get_secret_value()), "token": digest(token)},
+            )
+        ).first()
+        if not row:
             raise HTTPException(401)
+        await record(
+            s, request, row.workspace_id, row.id, "device", "operations", row.id
+        )
     return {"token": token}
 
 

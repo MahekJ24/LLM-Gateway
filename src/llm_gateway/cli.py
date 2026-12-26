@@ -42,6 +42,11 @@ async def main() -> None:
     issue.add_argument("--automatic", action="store_true")
     issue.add_argument("--max-cost-micros", type=int)
     issue.add_argument("--cross-provider", action="store_true")
+    prune = subs.add_parser("prune-audit", allow_abbrev=False)
+    prune.add_argument("workspace")
+    prune.add_argument("--days", type=int, default=90)
+    prune.add_argument("--limit", type=int, default=500)
+    prune.add_argument("--apply", action="store_true")
     subs.add_parser("reconcile")
     for job in ("rollup", "cleanup", "expire"):
         command = subs.add_parser(job, allow_abbrev=False)
@@ -65,7 +70,16 @@ async def main() -> None:
     engine = db.create_engine(Settings.from_env())
     factory = db.session_factory(engine)
     try:
-        if args.command == "invite":
+        if args.command == "prune-audit":
+            count = await maintenance.prune_audit(
+                factory,
+                workspace=args.workspace,
+                days=args.days,
+                limit=args.limit,
+                apply=args.apply,
+            )
+            print(json.dumps({"dry_run": not args.apply, "count": count}))
+        elif args.command == "invite":
             print(
                 await identity.issue_code(factory, args.email, "invite", args.workspace)
             )
